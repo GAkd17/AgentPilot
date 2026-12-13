@@ -1,0 +1,18 @@
+The following locally embedded fonts are Latin/math subsets of the WOFF2 files used by RoboWild. The font outlines and their original internal names are preserved.
+RoboWild stylesheet: https://robowild.xlang.ai/assets/Home-C_HGJrPg.css
+
+P052, (URW)++ Design & Development / Artifex Software
+https://github.com/ArtifexSoftware/urw-base35-fonts
+https://robowild.xlang.ai/assets/p052-roman-CMT3s5_f.woff2
+License and original font source: https://github.com/ArtifexSoftware/urw-base35-fonts/tree/master/fonts
+
+Outfit, The Outfit Project Authors
+https://github.com/Outfitio/Outfit-Fonts
+https://robowild.xlang.ai/assets/outfit-Bc-8i84L.woff2
+
+DM Mono, The DM Mono Project Authors
+https://github.com/googlefonts/dm-mono
+https://robowild.xlang.ai/assets/dmmono-400-4GdczIuU.woff2
+
+The Chinese prompt uses a regular-weight subset of Noto Sans SC containing its Chinese characters and punctuation.
+Font and SIL Open Font License: https://github.com/google/fonts/tree/main/ofl/notosanssc

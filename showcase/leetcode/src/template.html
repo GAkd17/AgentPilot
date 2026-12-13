@@ -1,0 +1,107 @@
+<style>/*STYLES*/</style>
+<main id="algorithm-atlas" lang="en" aria-labelledby="atlas-title">
+  <style data-fonts></style>
+  <div class="aa-page">
+    <div class="aa-problem-line"><a class="aa-course" href="https://leetcode.com/studyplan/top-100-liked/" target="_blank" rel="noopener noreferrer">LeetCode Hot 100</a><select class="aa-problem-picker" data-problem aria-label="Choose a Hot 100 problem"></select><button type="button" data-language lang="zh-Hans" aria-label="Read the problem in Chinese">中文</button></div>
+    <article class="aa-reader" data-reader aria-labelledby="atlas-title">
+      <div class="aa-heading">
+        <h1 id="atlas-title"><a data-problem-link href="https://leetcode.com/problems/container-with-most-water/" target="_blank" rel="noopener noreferrer"><span data-title></span><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9"/></svg></a></h1>
+        <div class="aa-reading-tools">
+          <span data-difficulty></span>
+          <button data-read-size type="button" aria-expanded="false" aria-controls="atlas-statement">
+            <svg width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <path d="M2 7V2h5M11 2h5v5M16 11v5h-5M7 16H2v-5"/>
+              <path d="M7 2v5H2M11 2v5h5M11 16v-5h5M7 16v-5H2"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="aa-statement" id="atlas-statement" data-statement tabindex="0" role="region" aria-labelledby="atlas-title"></div>
+    </article>
+    <div class="aa-workspace">
+    <div class="aa-toolbar" role="group" aria-label="Debug controls">
+      <div class="aa-actions">
+        <button type="button" class="aa-primary" data-go title="Continue (F5)" aria-keyshortcuts="F5"><span class="aa-go-icon" aria-hidden="true"></span><span data-go-label>Continue</span></button>
+        <button type="button" data-over title="Step over (F10)" aria-label="Step over (F10)" aria-keyshortcuts="F10"><span class="aa-glyph" aria-hidden="true">↷</span><span class="aa-action-label">Step over</span></button>
+        <button type="button" data-into title="Step into (F11)" aria-label="Step into (F11)" aria-keyshortcuts="F11"><span class="aa-glyph" aria-hidden="true">↓</span><span class="aa-action-label">Into</span></button>
+        <button type="button" data-out title="Step out (Shift+F11)" aria-label="Step out (Shift+F11)" aria-keyshortcuts="Shift+F11"><span class="aa-glyph" aria-hidden="true">↑</span><span class="aa-action-label">Out</span></button>
+        <span class="aa-rule"></span>
+        <button type="button" data-back title="Previous executed step" aria-label="Previous executed step"><span class="aa-glyph" aria-hidden="true">↶</span></button>
+        <button type="button" data-restart title="Restart at the first statement" aria-label="Restart debugger"><span class="aa-glyph" aria-hidden="true">↺</span></button>
+      </div>
+      <div class="aa-report"><output class="aa-status" data-verdict role="status">Starting…</output><div class="aa-error" id="atlas-error" data-error role="alert" hidden></div></div>
+    </div>
+    <div class="aa-work">
+      <section class="aa-code-panel" aria-label="Code editor">
+        <div class="aa-section-head"><select data-runtime aria-label="Programming language"><option value="python">Python</option><option value="cpp">C++</option></select><label class="aa-preset"><span>Program</span><select data-example aria-label="Choose an example or your code"><option value="custom" data-custom hidden disabled>Your code</option></select></label></div>
+        <div class="aa-input"><label for="atlas-heights" data-input-label>Input</label><textarea id="atlas-heights" data-input rows="1" wrap="off" spellcheck="false" autocapitalize="off" aria-label="Input array of wall heights"></textarea><label data-target-label for="atlas-target" hidden>target</label><input id="atlas-target" data-target type="text" inputmode="numeric" autocomplete="off" spellcheck="false" aria-label="Target sum" hidden></div>
+        <div class="aa-editor">
+          <div class="aa-gutter" aria-label="Breakpoints"><div data-gutter></div></div>
+          <div class="aa-source">
+            <div class="aa-hl" data-highlight hidden></div><pre data-syntax aria-hidden="true"></pre>
+            <textarea data-code aria-label="Python source code" aria-description="Click a line number or press F9 to toggle a breakpoint. Tab indents. Escape then Tab moves focus." autocomplete="off" autocapitalize="off" spellcheck="false" wrap="off"></textarea>
+          </div>
+        </div>
+      </section>
+      <section class="aa-scene-panel" aria-label="Live state">
+        <figure class="aa-plot" aria-labelledby="atlas-figure-title">
+          <header class="aa-plot-head">
+            <h2 id="atlas-figure-title" data-plot-title>Wall heights</h2>
+            <span class="aa-plot-context"><span data-plot-label></span><span data-stale hidden>Last valid run</span></span>
+          </header>
+          <div class="aa-drawing">
+            <svg data-stage class="aa-stage" role="img" aria-label="Input wall heights">
+              <defs>
+                <linearGradient id="atlas-water-wash" x1="0" y1="0" x2="0" y2="1" gradientUnits="objectBoundingBox">
+                  <stop offset="0" stop-color="#c2e6ec" stop-opacity=".62"></stop><stop offset="1" stop-color="#72b9cb" stop-opacity=".73"></stop>
+                </linearGradient>
+                <clipPath id="atlas-water-clip"><rect data-water-clip></rect></clipPath>
+              </defs>
+              <g data-geometry aria-hidden="true"></g>
+            </svg>
+            <output class="aa-wall-tip" data-wall-tip hidden></output>
+          </div>
+          <figcaption class="aa-measure" data-measure><span class="aa-formula" data-width-formula hidden><span data-width-line></span><span data-width-expression></span></span><span id="atlas-measure-label" data-measure-label>Wall capacity</span><select data-operation aria-label="Operation at this step" hidden></select><output data-equation aria-labelledby="atlas-measure-label">—</output></figcaption>
+        </figure>
+        <div class="aa-trace-head"><label for="atlas-step">Trace</label><input type="range" id="atlas-step" data-trace min="1" max="1" value="1" disabled aria-label="Execution step"><output for="atlas-step" data-step-count>—</output></div>
+        <div class="aa-trace-detail">
+          <div data-step-info><span data-path></span><span data-effects></span></div>
+          <div class="aa-witness" data-witness hidden><span data-note></span> <button data-locate type="button"></button></div>
+        </div>
+        <details data-check-tools class="aa-check-tools" hidden>
+          <summary>Variable check</summary>
+          <div class="aa-check-fields">
+            <label>After line<input data-check-line type="number" min="1" step="1"></label>
+            <label>Variable or list<input data-check-var type="text" list="atlas-check-names" autocomplete="off" spellcheck="false"></label>
+            <label>Expected quantity<select data-check-series></select></label>
+            <label><span data-check-index-label>Index</span><input data-check-index type="text" list="atlas-check-names" autocomplete="off" spellcheck="false"></label>
+            <datalist id="atlas-check-names" data-check-names></datalist>
+            <button type="button" data-check-apply>Check trace</button><button type="button" data-check-clear>Clear</button>
+          </div>
+          <div class="aa-check-status"><output data-check-status aria-live="polite"></output> <button type="button" data-check-first hidden>First mismatch</button></div>
+        </details>
+      </section>
+    </div>
+    <section aria-label="Local variables and output">
+      <div class="aa-section-head aa-locals-head"><h2>Local variables</h2><span data-scope></span><select data-watch hidden aria-label="Compare a numeric variable with the wall distance"><option value="">Watch width</option></select><button type="button" data-expand aria-controls="atlas-locals" aria-expanded="false">Expand</button></div>
+      <div class="aa-history" data-history hidden role="group" aria-label="Variable history">
+        <span data-history-name></span>
+        <div data-history-list></div>
+        <button type="button" data-history-close aria-label="Close variable history">×</button>
+      </div>
+      <div class="aa-inspector" id="atlas-locals" data-inspector role="region" aria-label="Variables, output and diagnostics">
+        <p class="aa-scene-note" data-scene-note></p>
+        <dl class="aa-vars" data-vars aria-label="Local variables and their values"></dl>
+        <div class="aa-console" data-console hidden><h2>Output</h2><pre data-stdout></pre></div>
+      </div>
+    </section>
+    </div>
+  </div>
+  <script type="application/json" data-cpp>{}</script>
+  <script type="text/plain" data-live>__LIVE__</script>
+  <script type="text/plain" data-compat>__COMPAT__</script>
+  <script type="text/plain" data-app>__APP__</script>
+</main>
+<script>
+/*BOOT*/
+</script>

@@ -53,6 +53,16 @@ Three components help your agent self-improve:
   <a href="assets/agentpilot-overview.svg"><img src="assets/agentpilot-overview.svg" width="100%" alt="AgentPilot Overview"></a>
 </p>
 
+## 🔥 News
+
+### [2026.12.13] [Showcase] Visual Debugging Harness for LeetCode Hot 100 — [Try it live](https://hkuds.github.io/AgentPilot/showcase/leetcode/)
+
+We used **AgentPilot**, our recursive self-improvement (RSI) framework, to evolve a visual debugging harness for all **LeetCode Hot 100** problems. Write your own **Python** or **C++** solution, set breakpoints, and watch variables, pointers, and data structures change at each step. Trace passing and failing runs to see where a calculation goes wrong. If your code has a syntax error, the editor highlights the line and shows a hint.
+
+<p align="center">
+  <a href="https://hkuds.github.io/AgentPilot/media/leetcode-hot-100-4k.mp4" title="Watch the 4K demo"><img src="https://raw.githubusercontent.com/HKUDS/AgentPilot/gh-pages/media/leetcode-hot-100-1080p.webp" width="100%" alt="Four debugging sessions zoom out to show all 100 LeetCode problems. Watch the 4K demo."></a>
+</p>
+
 ## ✨ Key Features
 
 ### 🧠 Online Policy Learning: Help your agents decide what is worth trying next.
