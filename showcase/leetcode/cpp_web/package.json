@@ -1,0 +1,12 @@
+{
+  "name": "atlas-wasm-build",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "browsercc": "0.1.1",
+    "@bjorn3/browser_wasi_shim": "0.4.2",
+    "tree-sitter-cpp": "0.23.4",
+    "web-tree-sitter": "0.25.10",
+    "esbuild": "0.25.12"
+  }
+}

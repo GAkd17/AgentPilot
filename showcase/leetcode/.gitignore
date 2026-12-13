@@ -1,0 +1,6 @@
+/dist/
+/.atlas-tools/
+/.atlas-statements/
+/cpp_web/node_modules/
+__pycache__/
+*.py[cod]
