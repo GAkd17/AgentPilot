@@ -592,12 +592,7 @@ class GitCommitMaterializer:
             check=False,
             capture_output=True,
             text=True,
-            env={
-                "PATH": os.environ.get("PATH", os.defpath),
-                "GIT_CONFIG_GLOBAL": "/dev/null",
-                "GIT_CONFIG_SYSTEM": "/dev/null",
-                "LC_ALL": "C",
-            },
+            env=GitCommitMaterializer._git_environment(),
             timeout=120.0,
         )
         if completed.returncode != 0:
@@ -615,18 +610,21 @@ class GitCommitMaterializer:
         if resolved != commit:
             raise ValueError("candidate commit identity changed")
         target = Path(destination).resolve(strict=True)
+        if target.is_relative_to(self.repository) or self.repository.is_relative_to(
+            target
+        ):
+            raise ValueError("candidate destination overlaps source repository")
         self._git(target, "init", "-q")
-        reset_target = "FETCH_HEAD"
         try:
-            self._git(target, "fetch", "--no-tags", "--", str(self.repository), commit)
+            self._fetch_shallow(target, commit)
         except RuntimeError:
             self._fetch_unadvertised_descendant(target, commit)
-            reset_target = commit
-        self._git(target, "reset", "--hard", reset_target)
+        self._git(target, "reset", "--hard", commit)
         self._git(target, "clean", "-ffdqx")
         materialized = self._git(target, "rev-parse", "HEAD^{commit}")
         if materialized != commit:
             raise RuntimeError("materialized candidate commit changed")
+        self._git(target, "fsck", "--connectivity-only", "--no-reflogs", "HEAD")
         return MappingProxyType(
             {"materializer": "trusted-git-commit", "commit": commit}
         )
@@ -637,8 +635,44 @@ class GitCommitMaterializer:
             "PATH": os.environ.get("PATH", os.defpath),
             "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_CONFIG_SYSTEM": "/dev/null",
+            "GIT_NO_LAZY_FETCH": "1",
+            "GIT_NO_REPLACE_OBJECTS": "1",
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_ALLOW_PROTOCOL": "",
             "LC_ALL": "C",
         }
+
+    def _fetch_shallow(self, target: Path, commit: str) -> None:
+        """Copy a complete current tree without fetching historical blobs.
+
+        Only this local transport may use the file protocol. Its upload-pack
+        inherits the no-lazy-fetch environment and cannot use any transport to
+        hydrate or mutate a partial source repository.
+        """
+
+        fetched = subprocess.run(
+            (
+                "git",
+                "-C",
+                str(target),
+                "fetch",
+                "--no-tags",
+                "--depth=1",
+                "--no-recurse-submodules",
+                "--upload-pack=env GIT_ALLOW_PROTOCOL= git "
+                "-c uploadpack.allowAnySHA1InWant=false "
+                "-c uploadpack.allowReachableSHA1InWant=true upload-pack",
+                "--",
+                str(self.repository),
+                commit,
+            ),
+            check=False,
+            capture_output=True,
+            env={**self._git_environment(), "GIT_ALLOW_PROTOCOL": "file"},
+            timeout=120.0,
+        )
+        if fetched.returncode != 0:
+            raise RuntimeError("candidate shallow commit transfer failed")
 
     def _fetch_unadvertised_descendant(self, target: Path, commit: str) -> None:
         """Transfer an owned snapshot object without creating a source ref."""
@@ -661,26 +695,33 @@ class GitCommitMaterializer:
         )
         if ancestor.returncode != 0:
             raise RuntimeError("candidate snapshot is not a descendant of its worktree")
-        self._git(target, "fetch", "--no-tags", "--", str(self.repository), base)
-        listed = subprocess.run(
-            (
-                "git",
-                "-C",
-                str(self.repository),
-                "rev-list",
-                "--objects",
-                commit,
-                f"^{base}",
-            ),
-            check=False,
-            capture_output=True,
-            text=True,
-            env=self._git_environment(),
-            timeout=120.0,
-        )
-        object_ids = tuple(
-            line.split(" ", 1)[0] for line in listed.stdout.splitlines() if line
-        )
+        self._fetch_shallow(target, base)
+        if commit == base:
+            return
+        # Compare only the two current trees. Traversing commit..base would
+        # also require obsolete blobs from intermediate or merged history.
+        with tempfile.TemporaryFile() as listing:
+            listed = subprocess.run(
+                (
+                    "git",
+                    "-C",
+                    str(self.repository),
+                    "rev-list",
+                    "--objects",
+                    "--no-object-names",
+                    f"{commit}^{{tree}}",
+                    f"^{base}^{{tree}}",
+                ),
+                check=False,
+                stdout=listing,
+                stderr=subprocess.PIPE,
+                env=self._git_environment(),
+                timeout=120.0,
+            )
+            if listed.returncode != 0 or listing.tell() > 4_095 * 41:
+                raise RuntimeError("candidate snapshot object closure is invalid")
+            listing.seek(0)
+            object_ids = (commit, *listing.read().decode("ascii").splitlines())
         if (
             listed.returncode != 0
             or not object_ids
@@ -712,6 +753,16 @@ class GitCommitMaterializer:
             )
         if indexed.returncode != 0:
             raise RuntimeError("candidate snapshot pack could not be imported")
+        parents = self._git(
+            self.repository, "show", "-s", "--format=%P", commit
+        ).split()
+        if parents != [base]:
+            # A direct native snapshot retains its available base parent.
+            # Longer/merged histories keep their exact parent fields, but
+            # need a tip boundary because those historical commits were not
+            # transferred with the current tree.
+            with (target / ".git" / "shallow").open("a", encoding="ascii") as shallow:
+                shallow.write(commit + "\n")
 
     def tree(self, commit: str) -> str:
         """Resolve the immutable tree attached to one exact candidate commit."""
