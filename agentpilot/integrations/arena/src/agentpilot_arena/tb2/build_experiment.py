@@ -421,7 +421,7 @@ def prepare_development_task_authority(
     authority_root: Path,
     design: FrozenTB2Design,
 ) -> DevelopmentTaskAuthority:
-    """Freeze the only task materials AgentPilot may address: A16+B24."""
+    """Freeze only the tasks in the selected development A and B sets."""
 
     authorized = design.a_task_ids + design.b_task_ids
     root = authority_root.expanduser().absolute()
@@ -625,7 +625,7 @@ def load_root_baseline(
         or set(results_raw) | set(exclusions) != expected
     ):
         raise TB2ConfigError(
-            "TB2 root baseline must attempt A16 with at least one conclusive task"
+            "TB2 root baseline must attempt the frozen A set with at least one conclusive task"
         )
     if any(not isinstance(value, bool) for value in results_raw.values()):
         raise TB2ConfigError("TB2 root baseline results must be booleans")
@@ -734,7 +734,9 @@ def _string_array(name: str, values: Sequence[str]) -> str:
 
 
 def _render_verifier_adaptations(adaptations: Mapping[str, Any]) -> str:
-    tables: list[str] = []
+    tables = [
+        "[environment.settings.cell_runtime.verifier_policy.task_adaptations]"
+    ]
     for task_id, raw_adaptation in sorted(adaptations.items()):
         adaptation = _mapping(raw_adaptation, f"task_adaptations.{task_id}")
         environment = _mapping(

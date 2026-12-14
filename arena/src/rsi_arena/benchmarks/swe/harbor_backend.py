@@ -31,7 +31,7 @@ from types import MappingProxyType
 from typing import Any
 from urllib.parse import urlparse
 
-from rsi_arena.benchmarks.harbor_runtime import frozen_mini_agent
+from rsi_arena.benchmarks.harbor_runtime import agent_bridge, frozen_mini_agent
 from rsi_arena.benchmarks.harbor_runtime.agent_bridge import (
     AGENT_IMPORT_PATH as SHARED_HARBOR_AGENT_IMPORT_PATH,
 )
@@ -86,6 +86,7 @@ from rsi_arena.run_layout import RunLayout
 TREE_PAYLOAD_NAME = "rsi-arena-tree.tar"
 SWE_PROVIDER_BASE_URL_ENV = "RSI_ARENA_SWE_PROVIDER_BASE_URL"
 _SWE_TASK_ARTIFACT_SOURCE = "/testbed"
+_SWE_ARTIFACT_CODEC = "tree_snapshot"
 _BASE_ENV_NAMES = ("PATH", "LANG", "DOCKER_HOST", "DOCKER_CONFIG")
 _HARBOR_AGENT_SETUP_TIMEOUT_SECONDS = 360.0
 _HARBOR_ORCHESTRATION_SLACK_SECONDS = 300.0
@@ -355,6 +356,7 @@ def harbor_swe_backend_digest(
             + canonical_digest(
                 {
                     "swe_harbor_backend": _sha256_file(Path(__file__)),
+                    "artifact_codecs": _sha256_file(Path(str(agent_bridge.__file__))),
                     "shared_frozen_mini_agent": _sha256_file(
                         Path(str(frozen_mini_agent.__file__))
                     ),
@@ -661,9 +663,11 @@ def harbor_swe_cell_command(
             "--agent-kwarg",
             f"model_revision={model.model_revision}",
             "--agent-kwarg",
-            f"artifact_source={_SWE_TASK_ARTIFACT_SOURCE}",
+            f"codec={_SWE_ARTIFACT_CODEC}",
             "--agent-kwarg",
-            f"artifact_payload_name={TREE_PAYLOAD_NAME}",
+            f"source={_SWE_TASK_ARTIFACT_SOURCE}",
+            "--agent-kwarg",
+            f"payload_name={TREE_PAYLOAD_NAME}",
             "--agent-kwarg",
             f"worker_timeout_seconds={int(worker_timeout_seconds)}",
             "--agent-kwarg",
@@ -694,8 +698,8 @@ def harbor_swe_cell_command(
             benchmark_id="swe",
             candidate_checkout=candidate_checkout,
             trusted_harbor_root=trusted_harbor_root,
-            codec="tree_snapshot",
-            source="/testbed",
+            codec=_SWE_ARTIFACT_CODEC,
+            source=_SWE_TASK_ARTIFACT_SOURCE,
             payload_name=TREE_PAYLOAD_NAME,
             nonce=nonce,
             candidate_tree_digest=candidate_tree_digest,
@@ -1032,7 +1036,7 @@ class HarborSweTaskCellRunner:
         nonce = "swe-cell-" + uuid.uuid4().hex
         expectation = ArtifactEnvelopeExpectation(
             nonce=nonce,
-            codec="tree_snapshot",
+            codec=_SWE_ARTIFACT_CODEC,
             payload_name=TREE_PAYLOAD_NAME,
             candidate_tree_digest=frozen_candidate.tree_sha,
             task_public_digest=trusted_task_spec.public_material_digest,

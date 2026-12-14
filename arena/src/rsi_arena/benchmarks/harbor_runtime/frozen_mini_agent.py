@@ -1,13 +1,12 @@
 """Shared Harbor runner primitive for the frozen native mini-swe loop.
 
-Benchmark packages own task-environment and artifact-boundary policy.  This
-module only consumes the explicit artifact source supplied by that package and
-otherwise lets Harbor's task environment choose the execution working
-directory.
+The task environment supplies the working directory. After the native process
+group stops, the benchmark-selected codec collects the task outcome.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import shlex
@@ -18,7 +17,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from .agent_bridge import TreeSnapshotCodec, load_hmac_key_file
+from .agent_bridge import (
+    artifact_codec_from_name,
+    load_hmac_key_file,
+    trial_artifact_dir,
+)
 
 AGENT_IMPORT_PATH = (
     "rsi_arena.benchmarks.harbor_runtime.frozen_mini_agent:HarborFrozenMiniAgent"
@@ -96,15 +99,15 @@ class HarborFrozenMiniAgent(_BaseInstalledAgent):
         api_base_url: str,
         credential_env_name: str,
         model_revision: str,
-        artifact_source: str,
-        artifact_payload_name: str,
+        codec: str,
+        source: str,
+        payload_name: str | None = None,
         worker_timeout_seconds: int = 3000,
         candidate_harvest_grace_seconds: int = 60,
         logger: Any | None = None,
         mcp_servers: list[Any] | None = None,
         skills_dir: str | None = None,
         extra_env: dict[str, str] | None = None,
-        **_kwargs: object,
     ) -> None:
         # Keep credentials out of BaseAgent.extra_env.  Harbor otherwise scopes
         # them around setup as well as run and may inject them more broadly.
@@ -122,19 +125,8 @@ class HarborFrozenMiniAgent(_BaseInstalledAgent):
             )
         if not str(model_revision).strip():
             raise HarborFrozenMiniAgentError("model revision is required")
-        resolved_artifact_source = str(artifact_source)
-        if (
-            not resolved_artifact_source
-            or not Path(resolved_artifact_source).is_absolute()
-        ):
+        if not isinstance(source, str) or not Path(source).is_absolute():
             raise HarborFrozenMiniAgentError("artifact source must be an absolute path")
-        resolved_payload_name = str(artifact_payload_name)
-        if (
-            not resolved_payload_name
-            or Path(resolved_payload_name).name != resolved_payload_name
-            or resolved_payload_name in {".", ".."}
-        ):
-            raise HarborFrozenMiniAgentError("artifact payload name is invalid")
         self._credential_handle_path = _safe_model_environment(
             extra_env or {}, str(credential_env_name)
         )
@@ -145,8 +137,8 @@ class HarborFrozenMiniAgent(_BaseInstalledAgent):
         self._task_public_digest = str(task_public_digest)
         self._backend_digest = str(backend_digest)
         self._nonce = str(nonce)
-        self._artifact_source = resolved_artifact_source
-        self._artifact_payload_name = resolved_payload_name
+        self._codec = artifact_codec_from_name(codec, payload_name)
+        self._source = source
         self._hmac_key = load_hmac_key_file(envelope_key_file)
         self._timeout = int(worker_timeout_seconds)
         if self._timeout < 1:
@@ -203,6 +195,29 @@ class HarborFrozenMiniAgent(_BaseInstalledAgent):
             )
 
     async def run(self, instruction: str, environment: Any, context: Any) -> None:
+        interrupted = await self._run_native_loop(instruction, environment, context)
+        # Harbor can cancel the agent at its deadline. Once the native group
+        # is stopped, allow bounded collection before propagating cancellation.
+        collection_timeout = (
+            self._harvest_grace_seconds if interrupted is not None else None
+        )
+        async with asyncio.timeout(collection_timeout):
+            await self._codec.export(
+                environment,
+                source=self._source,
+                convention_dir=trial_artifact_dir(self.logs_dir),
+                nonce=self._nonce,
+                candidate_tree_digest=self._candidate_tree_digest,
+                task_public_digest=self._task_public_digest,
+                bridge_identity_digest=self._backend_digest,
+                hmac_key=self._hmac_key,
+            )
+        if interrupted is not None:
+            raise interrupted
+
+    async def _run_native_loop(
+        self, instruction: str, environment: Any, context: Any
+    ) -> asyncio.CancelledError | None:
         upstream = GUEST_CANDIDATE_ROOT / "src/harbor/agents/mini_swe_agent/upstream"
         output = Path("/logs/agent/mini-swe-agent.trajectory.json")
         stdout = Path("/logs/agent/mini-swe-agent.stdout.log")
@@ -291,6 +306,7 @@ class HarborFrozenMiniAgent(_BaseInstalledAgent):
         host_credential = self._credential_handle_path
         native_result: object | None = None
         native_exception_type: str | None = None
+        interrupted = None
         try:
             try:
                 await environment.upload_file(host_credential, str(guest_credential))
@@ -308,6 +324,8 @@ class HarborFrozenMiniAgent(_BaseInstalledAgent):
                     command=native_command,
                     timeout_sec=self._timeout + min(10, self._harvest_grace_seconds),
                 )
+            except asyncio.CancelledError as exc:
+                interrupted = exc
             except Exception as exc:
                 native_exception_type = type(exc).__name__
         finally:
@@ -332,6 +350,8 @@ class HarborFrozenMiniAgent(_BaseInstalledAgent):
                         "provider credential cleanup failed"
                     )
 
+        if interrupted is not None:
+            return interrupted
         raw_return_code = getattr(native_result, "return_code", None)
         native_return_code = (
             int(raw_return_code)
@@ -402,7 +422,7 @@ class HarborFrozenMiniAgent(_BaseInstalledAgent):
         # tokens may be reported while provider cost remains explicitly null.
         context.cost_usd = None
         context.metadata = {
-            "schema": "swe-harbor-agent",
+            "schema": "rsi-arena-frozen-mini",
             "candidate_tree_digest": self._candidate_tree_digest,
             "model_revision": self._model_revision,
             "credential_env_name": self._credential_env_name,
@@ -417,19 +437,7 @@ class HarborFrozenMiniAgent(_BaseInstalledAgent):
             },
         }
 
-        convention_dir = (
-            Path(self.logs_dir).resolve().parent / "artifacts" / "logs" / "artifacts"
-        )
-        await TreeSnapshotCodec(payload_name=self._artifact_payload_name).export(
-            environment,
-            source=self._artifact_source,
-            convention_dir=convention_dir,
-            nonce=self._nonce,
-            candidate_tree_digest=self._candidate_tree_digest,
-            task_public_digest=self._task_public_digest,
-            bridge_identity_digest=self._backend_digest,
-            hmac_key=self._hmac_key,
-        )
+        return None
 
 
 __all__ = [

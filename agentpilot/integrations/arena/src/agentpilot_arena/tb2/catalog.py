@@ -21,7 +21,6 @@ from rsi_arena.benchmarks.tb21.tasks import (
 OFFICIAL_TB21_COMMIT = "5c8eadf1f393183288fa08b8f73ca9a469cc5e00"
 OFFICIAL_TB21_REPOSITORY_TREE = "49ca0b26221536dd9f60d8e66938873bda4bf37b"
 OFFICIAL_TB21_TASKS_TREE = "2f0f5fdc68f0befd9b4745386eb8698264b00d8a"
-AUTHORIZED_TB21_TASK_COUNT = 40
 TB2_AGENT_SETUP_SECONDS = 360.0
 TB2_ORCHESTRATION_SLACK_SECONDS = 300.0
 
@@ -70,8 +69,8 @@ class TB2TaskCatalog:
     tasks: tuple[TB2Task, ...]
 
     def __post_init__(self) -> None:
-        if len(self.tasks) != AUTHORIZED_TB21_TASK_COUNT:
-            raise TB2CatalogError("TB2 development authority must contain A16+B24")
+        if not self.tasks:
+            raise TB2CatalogError("TB2 development authority must be non-empty")
         if len({task.task_id for task in self.tasks}) != len(self.tasks):
             raise TB2CatalogError("TB2 catalog contains duplicate task ids")
 
@@ -235,7 +234,6 @@ def resolve_task_timeout_authority(
 
 
 __all__ = [
-    "AUTHORIZED_TB21_TASK_COUNT",
     "OFFICIAL_TB21_COMMIT",
     "OFFICIAL_TB21_REPOSITORY_TREE",
     "OFFICIAL_TB21_TASKS_TREE",

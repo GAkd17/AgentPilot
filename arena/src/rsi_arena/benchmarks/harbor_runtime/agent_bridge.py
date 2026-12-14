@@ -451,6 +451,11 @@ class ArtifactCodec(Protocol):
     ) -> CodecResult | None: ...
 
 
+def trial_artifact_dir(logs_dir: Path) -> Path:
+    """Return Harbor's artifact convention directory for these agent logs."""
+    return Path(logs_dir).resolve().parent / "artifacts" / "logs" / "artifacts"
+
+
 @dataclass(frozen=True)
 class NativeStateCodec:
     """Leave the task environment intact for its upstream native verifier.
@@ -2156,7 +2161,12 @@ def _trusted_candidate_launch_kwargs(
     return launch_kwargs
 
 
-def _codec_from_name(name: str, payload_name: str | None = None) -> ArtifactCodec:
+def artifact_codec_from_name(
+    name: str, payload_name: str | None = None
+) -> ArtifactCodec:
+    """Resolve the artifact policy supplied by the trusted benchmark."""
+    if payload_name is not None:
+        _validate_payload_name(payload_name)
     if name == "native_state":
         return NativeStateCodec()
     if name == "integer_answer":
@@ -2448,7 +2458,7 @@ class IsolatedTerminus2Agent(_HarborBaseAgent):
                 )
         self._candidate_checkout = Path(candidate_checkout).resolve()
         self._trusted_harbor_root = Path(trusted_harbor_root).resolve()
-        self._codec = _codec_from_name(codec, payload_name)
+        self._codec = artifact_codec_from_name(codec, payload_name)
         self._source = _validate_remote_path(source, RpcLimits())
         self._nonce = _validate_nonce(nonce)
         self._candidate_tree_digest = _validate_public_digest(
@@ -2609,16 +2619,10 @@ class IsolatedTerminus2Agent(_HarborBaseAgent):
 
     async def _export_candidate_artifact(self, environment: Any) -> None:
         """Export once after the candidate process group has been reaped."""
-
-        # Quiesce the task container, then download/validate and only then
-        # publish host-owned artifacts.
-        convention_dir = (
-            Path(self.logs_dir).resolve().parent / "artifacts" / "logs" / "artifacts"
-        )
         await self._codec.export(
             environment,
             source=self._source,
-            convention_dir=convention_dir,
+            convention_dir=trial_artifact_dir(self.logs_dir),
             nonce=self._nonce,
             candidate_tree_digest=self._candidate_tree_digest,
             task_public_digest=self._task_public_digest,
@@ -3004,6 +3008,7 @@ __all__ = [
     "RpcProtocolError",
     "TextAnswerCodec",
     "TreeSnapshotCodec",
+    "artifact_codec_from_name",
     "decode_rpc_request",
     "harbor_agent_bridge_identity",
     "harbor_cli_agent_args",

@@ -299,8 +299,8 @@ def _split(value: Any, catalog: TB2TaskCatalog) -> TB2SplitSettings:
     _required(table, names, field)
     a_ids = _string_ids(table["a_task_ids"], f"{field}.a_task_ids")
     b_ids = _string_ids(table["b_task_ids"], f"{field}.b_task_ids")
-    if (len(a_ids), len(b_ids)) != (16, 24):
-        raise TB2SettingsError("TB2 development split must be A=16, B=24")
+    if not a_ids or not b_ids:
+        raise TB2SettingsError("TB2 development A and B splits must be non-empty")
     if set(a_ids) & set(b_ids):
         raise TB2SettingsError("TB2 development split tiers overlap")
     if set(a_ids) | set(b_ids) != set(catalog.by_id):
@@ -425,7 +425,7 @@ def _resolved_timeouts(
     table = _mapping(value, field)
     authorized = set(split.a_task_ids) | set(split.b_task_ids)
     if set(table) != authorized:
-        raise TB2SettingsError("resolved timeouts must cover exactly A16+B24")
+        raise TB2SettingsError("resolved timeouts must cover exactly the frozen A/B")
     resolved: dict[str, TB2TaskTimeoutAuthority] = {}
     for task_id, raw_value in table.items():
         task_field = f"{field}.{task_id}"
@@ -857,7 +857,7 @@ def _root_seed(
             )
         ):
             raise TB2SettingsError(
-                "measured root must attempt A16 with conclusive evidence"
+                "measured root must attempt the frozen A with conclusive evidence"
             )
     elif results or exclusions:
         raise TB2SettingsError("bootstrap root cannot carry measurements")
@@ -865,7 +865,7 @@ def _root_seed(
     if measured:
         expected_primary = sum(bool(value) for value in results.values()) / len(results)
         if not math.isclose(primary, expected_primary, rel_tol=0.0, abs_tol=1e-15):
-            raise TB2SettingsError("root primary_value differs from A16 results")
+            raise TB2SettingsError("root primary_value differs from frozen A results")
     elif primary != 0.0:
         raise TB2SettingsError("bootstrap root primary_value must be zero")
     notes = _mapping(table["cell_notes"], f"{field}.cell_notes")
@@ -879,8 +879,8 @@ def _root_seed(
     if measured:
         raw_aggregate = _mapping(table.get("aggregate"), f"{field}.aggregate")
         expected_aggregate: dict[str, float | int] = {
-            "n_total": 16,
-            "n_attempted": 16,
+            "n_total": len(split.a_task_ids),
+            "n_attempted": len(split.a_task_ids),
             "n_conclusive": len(results),
             "n_excluded": len(exclusions),
             "n_inconclusive": len(exclusions),
