@@ -55,6 +55,9 @@ Three components help your agent self-improve:
 
 ## 🔥 News
 
+### [2026.12.14] [feat] Flexible Task Sampling and Small-Scale Experiments in RSI Arena
+RSI Arena now supports configurable development task splits and reproducible task sampling. Users can specify task IDs, sample tasks with a fixed random seed, or define custom sampling strategies. For Terminal-Bench 2.1, users can run smaller experiments with fewer development tasks, making it easier to debug agent implementations, validate changes, and iterate at a lower computational cost before launching full-scale experiments.
+
 ### [2026.12.13] [Showcase] Visual Debugging Harness for LeetCode Hot 100 — [Try it live](https://hkuds.github.io/AgentPilot/showcase/leetcode/)
 
 We used **AgentPilot**, our recursive self-improvement (RSI) framework, to evolve a visual debugging harness for all **LeetCode Hot 100** problems. Write your own **Python** or **C++** solution, set breakpoints, and watch variables, pointers, and data structures change at each step. Trace passing and failing runs to see where a calculation goes wrong. If your code has a syntax error, the editor highlights the line and shows a hint.
