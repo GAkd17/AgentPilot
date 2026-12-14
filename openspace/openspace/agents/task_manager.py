@@ -986,11 +986,13 @@ class TaskManager:
             result = await runner(task)
             task.result = result
             result_status = str(_mapping_get(result, "status", "completed"))
-            task.status = (
-                TaskStatus.COMPLETED
-                if result_status in {"completed", "success"}
-                else TaskStatus.FAILED
-            )
+            if result_status in {"completed", "success"}:
+                task.status = TaskStatus.COMPLETED
+            elif result_status == "stopped":
+                # run_agent converts cancellation into an AgentToolResult.
+                task.status = TaskStatus.KILLED
+            else:
+                task.status = TaskStatus.FAILED
         except asyncio.CancelledError:
             task.status = TaskStatus.KILLED
             task.error = "Task was stopped."
