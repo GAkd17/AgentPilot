@@ -55,12 +55,15 @@ Three components help your agent self-improve:
 
 ## 🔥 News
 
-### [2026.12.14] [feat] Adaptive Evaluation for Open-Ended Tasks
+### [2026.12.14] New Features
+
+#### Adaptive Evaluation for Open-Ended Tasks
 
 Define your own **evaluation tasks and criteria**, or generate them from a plain-language goal. AgentPilot can apply **recursive self-improvement (RSI)** to the evaluation itself. It looks for flawed solutions that still pass, then adds checks that catch those flaws while accepting valid alternatives. [Try the text example](./agentpilot/docs/environment-adapters.md#try-the-text-example).
 
-### [2026.12.14] [feat] Flexible Task Sampling and Small-Scale Experiments in RSI Arena
-RSI Arena now supports configurable development task splits and reproducible task sampling. Users can specify task IDs, sample tasks with a fixed random seed, or define custom sampling strategies. For Terminal-Bench 2.1, users can run smaller experiments with fewer development tasks, making it easier to debug agent implementations, validate changes, and iterate at a lower computational cost before launching full-scale experiments.
+#### Smaller Runs in RSI Arena
+
+Test changes on a few Terminal-Bench 2.1 tasks before a full run. Pick tasks by ID, use a fixed seed to repeat the same sample, or define your own sampling rules.
 
 ### [2026.12.13] [Showcase] Visual Debugging Harness for LeetCode Hot 100 — [Try it live](https://hkuds.github.io/AgentPilot/showcase/leetcode/)
 
