@@ -37,6 +37,50 @@ def _inner_pool(value: str) -> str:
     return value
 
 
+def _model_id(value: str) -> str:
+    if not value.strip() or any(ord(character) < 32 for character in value):
+        raise argparse.ArgumentTypeError("expected a nonempty model ID")
+    return value
+
+
+def _tb2_freeze(sizes: Sequence[int] | None) -> bytes:
+    """Keep the first N tasks in each development group and preserve held-out C."""
+    original = resources.files("agentpilot_arena").joinpath(
+        "tb2", "data", "freeze.example.json"
+    ).read_bytes()
+    if sizes is None:
+        return original
+    data = json.loads(original)
+    split = data["resolved_splits"]["tb2"]
+    if tuple(sizes) == (len(split["a_task_ids"]), len(split["b_task_ids"])):
+        return original
+    for group, size in zip(("a", "b"), sizes, strict=True):
+        key = f"{group}_task_ids"
+        limit = len(split[key])
+        if not 1 <= size <= limit:
+            raise ValueError(f"--tb2-split requires {group.upper()} between 1 and {limit}")
+        split[key] = split[key][:size]
+
+    development = split["a_task_ids"] + split["b_task_ids"]
+    tasks = development + split["c_task_ids"]
+    split["task_clusters"] = {task: split["task_clusters"][task] for task in tasks}
+    split["algorithm"] = "tb2-development-prefix"
+    for group in ("a", "b", "c"):
+        split[f"{group}_fraction"] = len(split[f"{group}_task_ids"]) / len(tasks)
+    for key in data["split"]:
+        data["split"][key] = split[key]
+    data["campaign_id"] += f"-a{sizes[0]}-b{sizes[1]}"
+    for cell in data["cells"].values():
+        sampling = cell["sampling"]["tb2"]
+        sampling["sample_size"] = min(sampling["sample_size"], sizes[1])
+    verifier = data["verifier_policy"]
+    verifier["task_adaptations"] = {
+        task: rule for task, rule in verifier["task_adaptations"].items()
+        if task in development
+    }
+    return json.dumps(data, indent=2).encode() + b"\n"
+
+
 def parser() -> argparse.ArgumentParser:
     command = argparse.ArgumentParser(description=__doc__)
     command.add_argument("--benchmark", choices=("aime", "tb21"))
@@ -45,7 +89,15 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument("--harbor", type=Path, help="Separate clean Harbor checkout with its .venv installed")
     command.add_argument("--prepared", type=Path, help="Import program and evaluation paths from a preparation worker's prepared.json")
     command.add_argument("--worker-config", type=Path, required=True, help="TOML containing a [worker] table")
-    command.add_argument("--model", required=True, help="OpenRouter model ID for proposer, ranker, summarizer, and task solver")
+    command.add_argument("--model", required=True, help="Default OpenRouter model ID for policy roles and the task solver")
+    for role in ("proposer", "ranker", "summarizer", "solver"):
+        command.add_argument(
+            f"--{role}-model", type=_model_id, help=f"Override --model for the {role}"
+        )
+    command.add_argument(
+        "--tb2-split", nargs=2, type=int, metavar=("A", "B"),
+        help="TB2.1: use the first A and B tasks of the packaged development groups",
+    )
     command.add_argument("--cell-max-cost-usd", type=_positive_float, required=True)
     command.add_argument("--tasks", type=Path, help="TB2.1: prepared terminal-bench-2-1 Git checkout")
     command.add_argument("--verifier-authority", type=Path, help="TB2.1: offline-verifier-authority.json")
@@ -152,6 +204,7 @@ def _prepare(args: argparse.Namespace) -> dict[str, str]:
         authority = args.verifier_authority.expanduser().resolve(strict=True)
         if not tasks.is_dir() or not authority.is_file():
             raise ValueError("TB2.1 requires a task checkout and verifier authority file")
+        freeze_bytes = _tb2_freeze(args.tb2_split)
 
     output.mkdir(parents=True, exist_ok=True)
     with (output / ".setup.lock").open("a") as lock:
@@ -170,7 +223,13 @@ def _prepare(args: argparse.Namespace) -> dict[str, str]:
             "--docker-host", args.docker_host,
             "--cell-max-cost-usd", str(args.cell_max_cost_usd),
         ]
-        package = resources.files("agentpilot_arena")
+        for role in ("proposer", "ranker", "summarizer"):
+            override = getattr(args, f"{role}_model")
+            if override is not None:
+                arguments += [f"--{role}-model", override]
+        if args.solver_model is not None:
+            solver_flag = "--program-model" if args.benchmark == "aime" else "--action-model"
+            arguments += [solver_flag, args.solver_model]
         if args.benchmark == "aime":
             from .aime.build_experiment import main as build
             from rsi_arena.benchmarks.harbor_runtime.controller import (
@@ -179,6 +238,7 @@ def _prepare(args: argparse.Namespace) -> dict[str, str]:
             )
 
             split = config / "split.json"
+            package = resources.files("agentpilot_arena")
             split.write_bytes(package.joinpath("aime", "data", "split.example.json").read_bytes())
             overlay = config / "build-network-host.yaml"
             overlay.write_bytes(TRUSTED_BUILD_NETWORK_OVERLAY_CONTENT)
@@ -197,7 +257,7 @@ def _prepare(args: argparse.Namespace) -> dict[str, str]:
             from .tb2.build_experiment import main as build
 
             freeze = config / "freeze.json"
-            freeze.write_bytes(package.joinpath("tb2", "data", "freeze.example.json").read_bytes())
+            freeze.write_bytes(freeze_bytes)
             arguments += [
                 "--freeze", str(freeze), "--tb2-repository", str(tasks),
                 "--offline-verifier-authority", str(authority),
@@ -239,6 +299,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     tb_flags = ("tasks", "verifier_authority", "docker_inner_address_pool")
     if args.benchmark == "tb21" and any(getattr(args, name) is None for name in tb_flags):
         command.error("TB2.1 requires --tasks, --verifier-authority, and --docker-inner-address-pool")
+    if args.benchmark == "aime" and args.tb2_split is not None:
+        command.error("--tb2-split is only available with --benchmark tb21")
     if args.benchmark == "aime" and any(getattr(args, name) is not None for name in tb_flags):
         command.error("--tasks, --verifier-authority, and --docker-inner-address-pool are TB2.1-only")
     try:

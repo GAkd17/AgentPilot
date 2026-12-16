@@ -130,6 +130,23 @@ This starts model calls and benchmark tasks. For another supplied configuration,
 
 ## ④ Inspect or resume
 
+To check recorded tokens by optimizer, task harness and judge, run the read-only
+report against the same Arena run directory you give the web UI.
+
+```bash
+uv run --no-sync rsi-arena-usage --run-root runs/codex-aime
+uv run --no-sync rsi-arena-usage --run-root runs/codex-aime --json
+```
+
+The table adds recorded input and output tokens once. A dash means unknown.
+Partial records contribute their known values to the observed subtotal. In JSON,
+`total_tokens` stays null for an empty group or incomplete records. Cache and
+thinking fields are shown separately. Counts cover only the run's usage ledger.
+Calls outside Arena or missing from the ledger cannot be recovered by this report.
+The command uses the same run validation as the web UI and needs no model calls.
+
+To inspect individual candidates and compare runs, start the web UI.
+
 ```bash
 uv run --no-sync rsi-arena-webui --run-root runs/codex-aime
 ```
