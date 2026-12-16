@@ -57,7 +57,7 @@ Three components help your agent self-improve:
 
 ### [2026.12.16] [feature] Token Usage and Simpler Setup in RSI Arena
 
-Check token usage by role with `rsi-arena-usage`. In `agentpilot-arena-setup`, choose a model for each role or use `--tb2-split 4 4` to try eight **Terminal-Bench 2.1** development tasks.
+Use `rsi-arena-usage` to see input and output token counts for the optimizer, harness, and judge. The report flags incomplete records. In `agentpilot-arena-setup`, choose a model for each role or change just the solver with `--solver-model`. For a quick **Terminal-Bench 2.1** run, `--tb2-split 4 4` selects four tasks from each development group.
 
 ### [2026.12.15] [feature] Adaptive Evaluation for Open-Ended Tasks
 
