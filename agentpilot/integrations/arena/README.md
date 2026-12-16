@@ -73,7 +73,21 @@ uv run --project agentpilot/integrations/arena --no-sync agentpilot-arena-setup 
 
 This generates `runs/my-agent/runtime.toml` without model calls. For Terminal-Bench, choose an address pool unused by your Docker network. `--cell-max-cost-usd` sets the benchmark task's cost threshold; an in-flight call can exceed it. The coding worker uses its own configuration from ①.
 
-To use different models for individual roles, edit the generated TOML before step ④; the [configuration reference](../../configs/README.md#policy) lists the fields. UCB-based Policy Learning (`policy.method = "ucb"`) updates outcome statistics instead of textual lessons, requires a calibrated policy configuration, and is described there.
+### Optional setup shortcuts
+
+For a small Terminal-Bench run, append `--tb2-split 4 4` to the TB2.1 setup
+command above. This takes the first four tasks from each packaged development
+group and keeps the held-out group intact. Sampling within B is capped at its
+new size. Omit the option to keep the original 16 and 24 tasks. Use a fresh
+output directory when changing the split.
+
+Both setup commands accept `--proposer-model`, `--ranker-model`,
+`--summarizer-model` and `--solver-model`. For example, use
+`--model vendor/default --solver-model vendor/solver` to change only the
+task solver. Unspecified roles inherit `--model`. Worker settings and the
+research command's worker access options still apply.
+
+For additional settings, edit the generated TOML before step ④. The [configuration reference](../../configs/README.md#policy) lists the fields. UCB-based Policy Learning (`policy.method = "ucb"`) updates outcome statistics instead of textual lessons, requires a calibrated policy configuration, and is described there.
 
 <a id="run"></a>
 

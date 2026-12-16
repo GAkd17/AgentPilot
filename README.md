@@ -55,6 +55,10 @@ Three components help your agent self-improve:
 
 ## 🔥 News
 
+### [2026.12.16] [feature] Token Usage and Simpler Setup in RSI Arena
+
+Use `rsi-arena-usage` to see input and output token counts for the optimizer, harness, and judge. The report flags incomplete records. In `agentpilot-arena-setup`, choose a model for each role or change just the solver with `--solver-model`. For a quick **Terminal-Bench 2.1** run, `--tb2-split 4 4` selects four tasks from each development group.
+
 ### [2026.12.15] [feature] Adaptive Evaluation for Open-Ended Tasks
 
 Define your own **evaluation tasks and criteria**, or generate them from a plain-language goal. AgentPilot can apply **recursive self-improvement (RSI)** to the evaluation itself. It looks for flawed solutions that still pass, then adds checks that catch those flaws while accepting valid alternatives. [Try the text example](./agentpilot/docs/environment-adapters.md#try-the-text-example).

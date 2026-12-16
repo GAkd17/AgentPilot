@@ -62,6 +62,7 @@ shinka-baseline = [
 
 [project.scripts]
 rsi-arena = "rsi_arena.cli:main"
+rsi-arena-usage = "rsi_arena.webui.usage:main"
 rsi-arena-webui = "rsi_arena.webui.__main__:main"
 rsi-arena-tb21-image-bundle = "rsi_arena.benchmarks.tb21.image_bundle:main"
 rsi-arena-swe-operator = "rsi_arena.benchmarks.swe.operator:main"
