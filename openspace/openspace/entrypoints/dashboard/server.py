@@ -9,14 +9,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
-
 from flask import (
     Flask, abort, current_app, has_app_context, jsonify, request,
     send_from_directory, url_for,
 )
 
-from openspace.workspace import resolve_workspace_dir
+from openspace.workspace import (
+    PROJECT_ROOT, data_home_override, get_data_home, get_default_db_path, get_log_dir,
+    is_source_checkout, resolve_workspace_dir,
+)
 
 from openspace.recording.action_recorder import analyze_agent_actions, load_agent_actions
 from openspace.recording.utils import load_recording_session
@@ -43,7 +44,6 @@ WORKFLOW_RELATIVE_ROOTS = (
     "benchmarks/gdpval/results",
     "benchmarks/terminal_bench/runs",
 )
-WORKFLOW_ROOTS = [PROJECT_ROOT / path for path in WORKFLOW_RELATIVE_ROOTS]
 
 PIPELINE_STAGES = [
     {
@@ -79,6 +79,19 @@ PIPELINE_STAGES = [
 ]
 
 
+def get_workflow_roots(workspace: Path | None = None) -> list[Path]:
+    """Keep explicit workspaces isolated and include historical source runs by default."""
+    if workspace is not None:
+        return [workspace / path for path in WORKFLOW_RELATIVE_ROOTS]
+
+    roots = []
+    if is_source_checkout():
+        roots.extend(PROJECT_ROOT / path for path in WORKFLOW_RELATIVE_ROOTS)
+    logs = get_log_dir(create=False)
+    roots.extend([logs / "recordings", logs / "trajectories"])
+    return list(dict.fromkeys(roots))
+
+
 def create_app(
     *,
     workspace_dir: str | Path | None = None,
@@ -89,15 +102,15 @@ def create_app(
     evolution_storage_root: str | Path | None = None,
 ) -> Flask:
     app = Flask(__name__, static_folder=None)
-    workspace_root = Path(resolve_workspace_dir(workspace_dir) or PROJECT_ROOT)
+    selected = resolve_workspace_dir(workspace_dir)
+    workspace = Path(selected) if selected else None
+    workspace_root = workspace or (PROJECT_ROOT if is_source_checkout() else get_data_home())
     app.config["OPENSPACE_WORKSPACE"] = workspace_root
-    app.config["OPENSPACE_WORKFLOW_ROOTS"] = [
-        workspace_root / path for path in WORKFLOW_RELATIVE_ROOTS
-    ]
+    app.config["OPENSPACE_WORKFLOW_ROOTS"] = get_workflow_roots(workspace)
     resolved_skill_db_path = _resolve_skill_store_db_path(
         db_path=db_path,
         evolution_storage_root=evolution_storage_root,
-        workspace_dir=workspace_root,
+        workspace_dir=workspace,
     )
     skill_store = store or SkillStore(resolved_skill_db_path)
     resolved_evidence_db_path = _resolve_evidence_db_path(
@@ -518,6 +531,8 @@ def _resolve_evidence_db_path(
     if explicit:
         return Path(explicit).expanduser().resolve()
     storage_root = evolution_storage_root or os.environ.get("OPENSPACE_EVOLUTION_STORAGE_ROOT")
+    if not storage_root and skill_store.db_path == get_default_db_path(create=False):
+        return skill_store.db_path.with_name("evidence.db")
     return resolve_evidence_store_db_path(
         storage_root=storage_root,
         skill_store=skill_store,
@@ -536,9 +551,13 @@ def _resolve_skill_store_db_path(
     if explicit:
         return Path(explicit).expanduser().resolve()
     storage_root = evolution_storage_root or os.environ.get("OPENSPACE_EVOLUTION_STORAGE_ROOT")
+    if not storage_root and not workspace_dir:
+        if data_home_override() or not is_source_checkout():
+            return get_default_db_path(create=False)
+        workspace_dir = PROJECT_ROOT
     return resolve_skill_store_db_path(
         storage_root=storage_root,
-        workspace_dir=workspace_dir or PROJECT_ROOT,
+        workspace_dir=workspace_dir,
     )
 
 
@@ -736,7 +755,7 @@ def _workspace_root() -> Path:
 def _workflow_roots() -> list[Path]:
     if has_app_context():
         return current_app.config["OPENSPACE_WORKFLOW_ROOTS"]
-    return WORKFLOW_ROOTS
+    return get_workflow_roots()
 
 
 def _workflow_id(workflow_dir: Path) -> str:
@@ -1997,7 +2016,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="OpenSpace dashboard API server")
     parser.add_argument(
         "--workspace", default=None,
-        help="Workspace to inspect (defaults to OPENSPACE_WORKSPACE, then the source directory)",
+        help="Workspace to inspect (defaults to OPENSPACE_WORKSPACE, then the source or data directory)",
     )
     parser.add_argument("--host", default="127.0.0.1", help="Dashboard API host")
     parser.add_argument("--port", type=int, default=7788, help="Dashboard API port")

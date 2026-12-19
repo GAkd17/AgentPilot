@@ -250,7 +250,7 @@ class ToolSearchConfig(BaseModel):
     )
     cache_dir: Optional[str] = Field(
         None,
-        description="Directory for embedding cache. None means use default <project_root>/.openspace/embedding_cache"
+        description="Directory for embedding cache. None means use default <data_home>/embedding_cache"
     )
     
     @field_validator('search_mode')

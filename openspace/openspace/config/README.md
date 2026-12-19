@@ -49,6 +49,7 @@ ignore local `.env` files; it cannot be enabled from `.env` itself.
 | `OPENSPACE_BACKEND_SCOPE` | Enabled backends (comma-separated) | `shell,mcp,meta` |
 | `OPENSPACE_HOST_SKILL_DIRS` | Agent skill directories (comma-separated) | — |
 | `OPENSPACE_CAPTURE_SKILL_DIR` | Directory where CAPTURED evolution writes newly authored skills; falls back to the first host skill dir, then `<workspace>/.openspace/skills` | — |
+| `OPENSPACE_HOME` | Writable data directory for shared stores, embedding caches, cloud traces and logs. Set it before launching OpenSpace. `OPENSPACE_DATA_DIR` is a lower-priority alias. | `.openspace` in a source checkout, otherwise `~/.openspace` |
 | `OPENSPACE_WORKSPACE` | Default task directory and root for recordings and skill/evidence databases; also selects the dashboard's data directory | — |
 | `OPENSPACE_SHELL_CONDA_ENV` | Conda env for shell backend | — |
 | `OPENSPACE_SHELL_WORKING_DIR` | Working dir for shell backend | — |
@@ -89,7 +90,7 @@ Provision cloud credentials with `openspace-cloud-auth bootstrap-agent-key --ema
 
 For CLI execution, `--workspace` overrides JSON `workspace_dir`, then `OPENSPACE_WORKSPACE`. The Python API uses explicit `OpenSpaceConfig.workspace_dir` before the environment. Relative workspace paths resolve against the launch directory; relative `recording_log_dir` paths resolve against the selected workspace. Absolute recording paths and explicit database/storage-root settings retain priority.
 
-Point `openspace-dashboard --workspace /path/to/project` at the same project to inspect its default recordings and databases. Without an explicit workspace, existing defaults remain unchanged. Session storage keeps its existing per-entrypoint behavior; selecting a workspace does not migrate session files. Per-task `workspace_dir` changes the task's working directory, while the runtime's configured databases stay in place.
+Point `openspace-dashboard --workspace /path/to/project` at the same project to inspect its default recordings and databases. Without a workspace, the dashboard uses the data directory for its default databases and MCP recordings. In a source checkout it also finds earlier recordings under `logs/`. Explicit workspace and storage settings still take precedence. Session storage keeps its existing per-entrypoint behavior; selecting a workspace does not migrate session files. Per-task `workspace_dir` changes the task's working directory, while the runtime's configured databases stay in place.
 
 These are `OpenSpaceConfig` / JSON config fields rather than environment
 variables. They are useful for benchmark adapters that need a narrower

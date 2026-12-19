@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from openspace.utils.logging import Logger
+from openspace.workspace import get_cache_dir
 
 logger = Logger.get_logger(__name__)
 
@@ -85,11 +86,7 @@ class SkillRanker:
         self._enable_cache = enable_cache
 
         if cache_dir is None:
-            try:
-                from openspace.config.constants import PROJECT_ROOT
-                cache_dir = PROJECT_ROOT / ".openspace" / "skill_embedding_cache"
-            except Exception:
-                cache_dir = Path(".openspace") / "skill_embedding_cache"
+            cache_dir = get_cache_dir("skill_embedding_cache")
         self._cache_dir = Path(cache_dir)
 
         if self._enable_cache:

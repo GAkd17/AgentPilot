@@ -6,6 +6,9 @@ import json
 from pathlib import Path
 from datetime import datetime
 from typing import Optional
+
+from openspace.workspace import get_log_dir
+
 try:
     from colorama import init
 except ImportError:  # pragma: no cover - optional dependency
@@ -47,8 +50,7 @@ def _load_log_level_from_config() -> int:
 OPENSPACE_DEBUG = _load_log_level_from_config()
 
 # Default log directory and file pattern
-# Use absolute path to openspace/logs directory
-DEFAULT_LOG_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "logs")
+DEFAULT_LOG_DIR = str(get_log_dir(create=False))
 DEFAULT_LOG_FILE_PATTERN = "openspace_{timestamp}.log"
 
 

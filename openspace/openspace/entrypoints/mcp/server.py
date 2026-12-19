@@ -28,6 +28,8 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
+from openspace.workspace import get_log_dir, resolve_workspace_dir
+
 
 class _MCPSafeStdout:
     """Stdout wrapper: binary (.buffer) → real stdout, text (.write) → stderr."""
@@ -83,10 +85,8 @@ class _MCPSafeStdout:
     def __getattr__(self, name):
         return getattr(self._stderr, name)
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[3]
 _PACKAGE_ROOT = Path(__file__).resolve().parents[2]
-_LOG_DIR = _PROJECT_ROOT / "logs"
-_LOG_DIR.mkdir(parents=True, exist_ok=True)
+_LOG_DIR = get_log_dir()
 
 _real_stdout = sys.stdout
 
@@ -116,7 +116,6 @@ from openspace.entrypoints.mcp.response import (
     json_ok as _json_ok,
 )
 from openspace.runtime import ExecutionRequest
-from openspace.workspace import resolve_workspace_dir
 
 from mcp.server.fastmcp import FastMCP
 
@@ -191,9 +190,8 @@ async def _get_openspace():
         config_path = build_grounding_config_path()
         model, llm_kwargs = build_llm_kwargs(env_model)
 
-        _pkg_root = str(_PROJECT_ROOT)
-        recording_base = workspace or _pkg_root
-        recording_log_dir = str(Path(recording_base) / "logs" / "recordings")
+        log_dir = Path(workspace) / "logs" if workspace else get_log_dir()
+        recording_log_dir = str(log_dir / "recordings")
 
         config = OpenSpaceConfig(
             llm_model=model,

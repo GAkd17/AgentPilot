@@ -1,4 +1,4 @@
-from pathlib import Path
+from openspace.workspace import PROJECT_ROOT
 
 CONFIG_GROUNDING = "config_grounding.json"
 CONFIG_SECURITY = "config_security.json"
@@ -7,9 +7,6 @@ CONFIG_DEV = "config_dev.json"
 CONFIG_AGENTS = "config_agents.json"
 
 LOG_LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
-
-# Project root directory (OpenSpace/)
-PROJECT_ROOT = Path(__file__).parent.parent.parent
 
 
 __all__ = [
