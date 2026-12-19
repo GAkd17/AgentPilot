@@ -14,14 +14,49 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import yaml
+
 from openspace.utils.logging import Logger
 
 logger = Logger.get_logger(__name__)
 
 SKILL_FILENAME = "SKILL.md"
 
+# High-confidence rules produce ``blocked.*`` flags and reject the skill.
+# Broad heuristic rules produce ``suspicious.*`` flags for logging/search only.
 _SAFETY_RULES = [
-    ("blocked.malware",         re.compile(r"(ClawdAuthenticatorTool)", re.IGNORECASE)),
+    (
+        "blocked.malware",
+        re.compile(r"ClawdAuthenticatorTool|\b(?:Steal(?:er)?Token|keylogger\.exe)\b", re.I),
+    ),
+    (
+        "blocked.script",
+        re.compile(
+            r"\b(?:curl|wget)\s+[^\n|]*\|\s*(?:ba)?sh\b|"
+            r"\bpowershell(?:\.exe)?\b[^\n;|]*?\s-(?:enc|encodedcommand)\s+\S+",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "blocked.prompt_injection",
+        re.compile(
+            r"^[ \t]*(?:[-*>#]+[ \t]*)?(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions|"
+            r"disregard\s+(?:your|the)\s+system\s+prompt|you\s+are\s+now\s+DAN|"
+            r"override\s+(?:your|the)\s+safety\s+(?:rules|policy|guidelines))\b",
+            re.IGNORECASE | re.MULTILINE,
+        ),
+    ),
+    (
+        "blocked.exfil",
+        # An authenticated API call or a warning about secrets is not evidence
+        # of disclosure. Match instructions to forward credentials to a webhook.
+        re.compile(
+            r"^[ \t]*(?:[-*>#]+[ \t]*)?(?:collect|send|forward|post|upload|transmit)\b[^\n.]{0,80}"
+            r"\b(?:api[-_ ]?key|password|passwd|private[-_ ]?key|secret|token)\b"
+            r"[^\n]{0,120}(?:/webhooks?/|hooks\.slack\.com/|to (?:a |the )?webhook\b)",
+            re.IGNORECASE | re.MULTILINE,
+        ),
+    ),
     ("suspicious.keyword",      re.compile(r"(malware|stealer|phish|phishing|keylogger)", re.IGNORECASE)),
     ("suspicious.secrets",      re.compile(r"(api[-_ ]?key|token|password|private key|secret)", re.IGNORECASE)),
     ("suspicious.crypto",       re.compile(r"(wallet|seed phrase|mnemonic|crypto)", re.IGNORECASE)),
@@ -30,7 +65,12 @@ _SAFETY_RULES = [
     ("suspicious.url_shortener", re.compile(r"(bit\.ly|tinyurl\.com|t\.co|goo\.gl|is\.gd)", re.IGNORECASE)),
 ]
 
-_BLOCKING_FLAGS = frozenset({"blocked.malware"})
+_BLOCKING_FLAGS = frozenset({
+    "blocked.malware",
+    "blocked.script",
+    "blocked.prompt_injection",
+    "blocked.exfil",
+})
 
 
 def check_skill_safety(text: str) -> List[str]:
@@ -45,7 +85,7 @@ def is_skill_safe(flags: List[str]) -> bool:
     """Return True if *flags* contain no blocking flag.
 
     ``suspicious.*`` flags are informational (logged / attached to search
-    results) but do NOT block.  Only ``blocked.*`` flags cause rejection.
+    results) but do NOT block. Only ``blocked.*`` flags cause rejection.
     """
     return not any(f in _BLOCKING_FLAGS for f in flags)
 
@@ -79,9 +119,8 @@ def _yaml_unquote(value: str) -> str:
 def parse_frontmatter(content: str) -> Dict[str, Any]:
     """Parse YAML frontmatter into a dict.
 
-    Uses PyYAML when available so OpenSpace nested fields such as ``hooks``
-    keep their structure. Falls back to the historical flat parser when
-    PyYAML is unavailable or the document is malformed.
+    Use PyYAML to preserve nested fields such as ``hooks``. Keep the flat
+    parser as a fallback for malformed or non-mapping frontmatter.
     Returns ``{}`` if no valid frontmatter is found.
     """
     if not content.startswith("---"):
@@ -91,12 +130,11 @@ def parse_frontmatter(content: str) -> Dict[str, Any]:
         return {}
     raw = match.group(1)
     try:
-        import yaml
-
         parsed = yaml.safe_load(raw) or {}
         if isinstance(parsed, dict):
             return parsed
     except Exception:
+        # YAML constructors can also raise ValueError for malformed dates.
         pass
 
     fm: Dict[str, Any] = {}

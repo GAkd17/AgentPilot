@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import hmac
+import ipaddress
 import json
 import os
 import re
@@ -38,6 +40,7 @@ API_PREFIX = "/api/v1"
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 FRONTEND_DIST_DIR = PROJECT_ROOT / "apps" / "dashboard" / "dist"
 PACKAGED_DASHBOARD_STATIC_DIR = PACKAGE_ROOT / "packaged" / "dashboard"
+DASHBOARD_TOKEN_ENV = "OPENSPACE_DASHBOARD_TOKEN"
 WORKFLOW_RELATIVE_ROOTS = (
     "logs/recordings",
     "logs/trajectories",
@@ -92,6 +95,30 @@ def get_workflow_roots(workspace: Path | None = None) -> list[Path]:
     return list(dict.fromkeys(roots))
 
 
+def _is_loopback_host(host: str | None) -> bool:
+    normalized = (host or "").strip().lower()
+    if normalized == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(normalized).is_loopback
+    except ValueError:
+        return False
+
+
+def _configured_dashboard_token() -> str:
+    return os.environ.get(DASHBOARD_TOKEN_ENV, "").strip()
+
+
+def _request_dashboard_token() -> str:
+    auth = request.authorization
+    if auth and auth.type == "bearer":
+        return (auth.token or "").strip()
+    # Browser authentication also covers same-origin workflow images and downloads.
+    if auth and auth.type == "basic" and auth.username == "openspace":
+        return auth.password or ""
+    return request.headers.get("X-OpenSpace-Dashboard-Token", "").strip()
+
+
 def create_app(
     *,
     workspace_dir: str | Path | None = None,
@@ -100,8 +127,10 @@ def create_app(
     evidence_store: EvidenceStore | None = None,
     evidence_db_path: str | Path | None = None,
     evolution_storage_root: str | Path | None = None,
+    bind_host: str = "127.0.0.1",
 ) -> Flask:
     app = Flask(__name__, static_folder=None)
+    token = _configured_dashboard_token()
     selected = resolve_workspace_dir(workspace_dir)
     workspace = Path(selected) if selected else None
     workspace_root = workspace or (PROJECT_ROOT if is_source_checkout() else get_data_home())
@@ -140,6 +169,34 @@ def create_app(
 
     def get_audit() -> EvolutionAuditService:
         return audit_service
+
+    @app.before_request
+    def enforce_dashboard_auth():
+        """Keep unauthenticated API access local to the host."""
+        if not token:
+            if request.endpoint == "serve_frontend":
+                return None
+            if _is_loopback_host(bind_host) and _is_loopback_host(request.remote_addr):
+                return None
+            return jsonify({
+                "status": "error",
+                "message": f"{DASHBOARD_TOKEN_ENV} is required outside loopback.",
+            }), 403
+
+        if not hmac.compare_digest(_request_dashboard_token().encode(), token.encode()):
+            response = jsonify({"status": "error", "message": "Dashboard authentication required."})
+            response.headers["WWW-Authenticate"] = 'Basic realm="OpenSpace", charset="UTF-8"'
+            return response, 401
+
+        # Browsers send Basic credentials automatically. Only accept JSON writes
+        # from the dashboard, never a cross-site form submission.
+        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+            auth = request.authorization
+            if auth and auth.type == "basic" and (
+                not request.is_json or request.headers.get("Sec-Fetch-Site") == "cross-site"
+            ):
+                abort(403)
+        return None
 
     @app.route(f"{API_PREFIX}/health", methods=["GET"])
     def health() -> Any:
@@ -2034,11 +2091,21 @@ def main() -> None:
     parser.add_argument("--debug", action="store_true", help="Enable Flask debug mode")
     args = parser.parse_args()
 
+    if not _is_loopback_host(args.host):
+        if not _configured_dashboard_token():
+            raise SystemExit(
+                f"{DASHBOARD_TOKEN_ENV} must be set when binding the dashboard "
+                f"to non-loopback host {args.host!r}."
+            )
+        if args.debug:
+            raise SystemExit("Dashboard debug mode requires a loopback host.")
+
     app = create_app(
         workspace_dir=args.workspace,
         db_path=args.db_path,
         evidence_db_path=args.evidence_db_path,
         evolution_storage_root=args.evolution_storage_root,
+        bind_host=args.host,
     )
 
     from werkzeug.serving import run_simple

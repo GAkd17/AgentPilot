@@ -22,7 +22,8 @@ Desktop.ini
 # Development-only repository folders
 docs/
 tests/
-scripts/
+**/scripts/*
+!/scripts/copy-dist-to-packaged.mjs
 
 # Local agent/project memory
 OPENSPACE.md

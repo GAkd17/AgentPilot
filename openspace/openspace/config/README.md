@@ -49,6 +49,7 @@ ignore local `.env` files; it cannot be enabled from `.env` itself.
 | `OPENSPACE_BACKEND_SCOPE` | Enabled backends (comma-separated) | `shell,mcp,meta` |
 | `OPENSPACE_HOST_SKILL_DIRS` | Agent skill directories (comma-separated) | — |
 | `OPENSPACE_CAPTURE_SKILL_DIR` | Directory where CAPTURED evolution writes newly authored skills; falls back to the first host skill dir, then `<workspace>/.openspace/skills` | — |
+| `OPENSPACE_DASHBOARD_TOKEN` | Dashboard password and API token. Required when binding outside loopback. If set, applies to local requests too. | — |
 | `OPENSPACE_HOME` | Writable data directory for shared stores, embedding caches, cloud traces and logs. Set it before launching OpenSpace. `OPENSPACE_DATA_DIR` is a lower-priority alias. | `.openspace` in a source checkout, otherwise `~/.openspace` |
 | `OPENSPACE_WORKSPACE` | Default task directory and root for recordings and skill/evidence databases; also selects the dashboard's data directory | — |
 | `OPENSPACE_SHELL_CONDA_ENV` | Conda env for shell backend | — |

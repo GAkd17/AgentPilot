@@ -74,6 +74,12 @@ npm run dev
 | Frontend dev server | `http://127.0.0.1:3888`  |
 | Dashboard API       | `http://127.0.0.1:7788`  |
 
+## Dashboard access
+
+The dashboard listens on loopback by default. For remote access, prefer an SSH tunnel to the local port. If you bind to a non-loopback address, set `OPENSPACE_DASHBOARD_TOKEN` before starting the server and use an HTTPS reverse proxy. Debug mode requires a loopback address.
+
+Setting the token also protects local access. Open the dashboard served by Flask and sign in as `openspace` with the token as the password. API clients can send `Authorization: Bearer <token>` or `X-OpenSpace-Dashboard-Token: <token>`. Keep this secret on the server and out of URLs and Vite build variables.
+
 ## Advanced Configuration
 
 ### Bypass the Vite proxy
