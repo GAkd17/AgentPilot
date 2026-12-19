@@ -3,12 +3,17 @@
 OpenSpace keeps cost accounting as an instance service with per-model usage,
 cache token accounting, unknown-model marking, session snapshot/restore, and
 formatted /cost output.
+
+Use LiteLLM's per-token prices when available, then the local MODEL_COSTS
+table. Unknown models retain the default estimate and the warning in /cost.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import math
+import re
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -169,17 +174,85 @@ def canonical_model_name(model: str) -> str:
     return normalized.lower()
 
 
-def get_model_costs(model: str) -> tuple[ModelCosts, bool]:
+def _lookup_price(canonical: str) -> Mapping[str, Any] | None:
+    """Look up an exact model ID without guessing a provider for unknown IDs."""
+    try:
+        import litellm
+
+        price = litellm.model_cost.get(canonical)
+    except Exception:
+        # Keep offline and minimal installations usable without LiteLLM.
+        logger.debug("LiteLLM price table unavailable", exc_info=True)
+        return None
+    if not isinstance(price, Mapping):
+        return None
+    if price.get("input_cost_per_token") is None or price.get("output_cost_per_token") is None:
+        return None
+    return price
+
+
+def _model_costs_from_price(price: Mapping[str, Any], prompt_tokens: int) -> ModelCosts:
+    # LiteLLM quotes per token. OpenSpace stores rates per million tokens.
+    # A long-context threshold applies to the whole prompt, including the cache.
+    threshold = 0
+    suffix = ""
+    for key in price:
+        match = re.fullmatch(r"input_cost_per_token_above_(\d+)(k?)_tokens", key)
+        if match and price[key] is not None:
+            limit = int(match[1]) * (1000 if match[2] else 1)
+            if threshold < limit < prompt_tokens:
+                threshold = limit
+                suffix = key.removeprefix("input_cost_per_token")
+
+    def rate(key: str, default: float | None = None) -> float:
+        value = price.get(key + suffix)
+        if value is None:
+            value = price.get(key)
+        if value is None and default is not None:
+            return default
+        result = float(value) * 1_000_000
+        if not math.isfinite(result) or result < 0:
+            raise ValueError("Invalid token price")
+        return result
+
+    input_rate = rate("input_cost_per_token")
+    return ModelCosts(
+        input_tokens=input_rate,
+        output_tokens=rate("output_cost_per_token"),
+        prompt_cache_write_tokens=rate("cache_creation_input_token_cost", input_rate),
+        prompt_cache_read_tokens=rate("cache_read_input_token_cost", input_rate),
+        web_search_requests=(
+            COST_TIER_3_15.web_search_requests if price.get("litellm_provider") == "anthropic" else 0.0
+        ),
+    )
+
+
+def get_model_costs(model: str, *, prompt_tokens: int = 0) -> tuple[ModelCosts, bool]:
     canonical = canonical_model_name(model)
+    price = _lookup_price(canonical)
+    if price is not None:
+        try:
+            return _model_costs_from_price(price, prompt_tokens), False
+        except (TypeError, ValueError, OverflowError):
+            logger.debug("Invalid LiteLLM prices for %s", canonical, exc_info=True)
     costs = MODEL_COSTS.get(canonical)
     if costs is None:
         return DEFAULT_UNKNOWN_MODEL_COST, True
     return costs, False
 
 
+def _uncached_input_tokens(usage: TokenUsage) -> int:
+    # Usage arrives through LiteLLM, whose ``prompt_tokens`` already includes
+    # cache reads and cache writes (OpenAI's cached_tokens, and Anthropic's
+    # cache_read/cache_creation counts once LiteLLM normalizes them). Bill those
+    # tokens once, at their cache rates, instead of also at the input rate.
+    cached = int(usage.cache_read_input_tokens or 0) + int(usage.cache_creation_input_tokens or 0)
+    return max(int(usage.input_tokens or 0) - cached, 0)
+
+
 def _tokens_to_usd(costs: ModelCosts, usage: TokenUsage, web_search_requests: int = 0) -> float:
     return (
-        (usage.input_tokens / 1_000_000) * costs.input_tokens
+        (_uncached_input_tokens(usage) / 1_000_000) * costs.input_tokens
         + (usage.output_tokens / 1_000_000) * costs.output_tokens
         + (usage.cache_read_input_tokens / 1_000_000) * costs.prompt_cache_read_tokens
         + (usage.cache_creation_input_tokens / 1_000_000) * costs.prompt_cache_write_tokens
@@ -198,8 +271,8 @@ def get_model_cost_with_unknown(model: str, usage: TokenUsage) -> tuple[float, b
         provider_cost = float(usage.cost_details.upstream_inference_cost)
     if provider_cost > 0:
         return provider_cost, False
-    costs, unknown = get_model_costs(model)
     web_search_requests = int(getattr(usage, "web_search_requests", 0) or 0)
+    costs, unknown = get_model_costs(model, prompt_tokens=usage.input_tokens)
     return _tokens_to_usd(costs, usage, web_search_requests), unknown
 
 

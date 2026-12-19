@@ -167,6 +167,7 @@ def token_usage_from_dict(raw: dict[str, Any] | None) -> TokenUsage:
     cache_write = (
         raw.get("cache_creation_input_tokens")
         or ptd.get("cache_write_tokens")
+        or ptd.get("cache_creation_tokens")
         or 0
     )
     reasoning = ctd.get("reasoning_tokens") or 0
