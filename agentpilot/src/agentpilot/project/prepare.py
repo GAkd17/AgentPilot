@@ -93,6 +93,7 @@ def prepare(*, goal, program, adapter, output, model, generate_missing=False):
     (evaluation / "adapter.py").write_bytes(binding.encode())
     snapshot = {
         "image": image,
+        "evaluation_origin": "supplied" if adapter else "generated",
         "revision": revision,
         "adapter_sha256": digest(binding),
         "contract": contract,

@@ -146,10 +146,87 @@ agentpilot project prepare \
   `agentpilot resume --config runs/markdown/runtime.toml --batch-id batch-1`.
   Preserve unresolved receipts. Use a new workspace if the program or evaluation changes.
 
-This shortcut measures deterministic correctness on a fixed set of scenarios.
+A single batch measures deterministic correctness on a fixed set of scenarios.
 The host still needs to verify that the measurements capture the goal. Use a
 project-specific binding for other objectives such as latency, subjective writing
 quality, native builds or tasks requiring external services.
+
+## Improving an open-ended evaluation
+
+Use evaluation research when the host has to discover what to test. A supplied
+benchmark such as RSI Arena keeps its own tasks, grading rules and runner. None of
+the commands here change Arena. This optional workflow uses the deterministic Python
+JSON interface above. It can revise reference answers and add distinct paired cases.
+The goal, public interface, existing inputs, controls and exact JSON metric stay fixed.
+
+To prepare from a goal and start both loops in one command, use a **fresh directory**
+and an authorized model and budget.
+
+```sh
+agentpilot project prepare --goal "$GOAL" --model "$MODEL" --output runs/new-task \
+  --generate-missing --execute --rounds 1 --evolve-batches 3
+```
+
+For the same starting code and evaluation in two experiments, prepare once without
+`--execute`. Run these commands with separate output directories.
+
+```sh
+agentpilot project evolve --config runs/new-task/runtime.toml --output runs/fixed \
+  --mode fixed --batches 3 --rounds 1
+agentpilot project evolve --config runs/new-task/runtime.toml --output runs/research \
+  --mode auto --batches 3 --rounds 1 --reviews 2
+```
+
+| Mode | What can change in the copy |
+| --- | --- |
+| `auto` (default) | Both for a generated evaluation. Supplied adapters and snapshots without origin metadata stay fixed. |
+| `fixed` | Program only. No evaluation proposer calls. |
+| `tasks` | Program and additional paired tasks. Keep the supplied reference. |
+| `evaluator` | Program and verified reference corrections. Keep the exact task inputs. |
+| `both` | Program, paired extensions and verified corrections. Use for host-authored evaluations when both are open. |
+
+`--batches` limits how many ordinary Memory batches run. Each plans `--rounds`
+actions against one snapshot and updates policy at the batch boundary. Before
+each batch the outer proposer may diagnose a coverage gap, request an independent
+check of the grader, challenge the suite with a plausible regression, or continue
+program research. It can finish early after a batch when both splits pass.
+`--reviews` (default 2) limits proposals at each boundary, including retries after
+rejections. An accepted revision ends that review. If no revision qualifies, the
+last verified snapshot remains active. A rejected change can leave a real gap.
+
+The outer proposer reads the goal, public contract, incumbent source, development
+evidence and prior public feedback. New probes need independent review and an
+executable reference. A separate request creates distinct comparison inputs.
+A probe can expose a bug in the current program even when it already fails other tasks.
+Otherwise a disposable weaker implementation must demonstrate a missed regression
+on both splits via [evaluation calibration](environment-adapters.md#calibrating-an-open-ended-evaluation).
+Corrections require a demonstrated discrepancy and agreement from two fresh
+implementations. If they disagree on public examples, one more blind implementation
+can adjudicate. Each sees the original goal, an optional verbatim clause and
+unlabeled public examples. A disagreement on private cases rejects the draft.
+Checks run in the same isolated Docker environment. The worker
+never receives the grader, control implementations or private comparison rows.
+Different model calls can still share a mistake.
+
+Each accepted change creates a new evaluation version, private Git seed, run and
+policy store. The controller remeasures the initial program and admitted candidates
+on the new suite before selecting a seed. Within a version the same run continues.
+Selection ranks by comparison passes, then development passes, retaining the incumbent
+on ties. A suite change earns no program improvement credit. For a fair end-to-end
+comparison, use a separate, previously unseen set of independently checked cases.
+
+**Cost and evidence.** These commands make paid OpenRouter requests. The optional
+`--outer-model` on `project evolve` selects the model for evaluation research only.
+Each proposal can involve several calls for new code, checks and controls. Batch
+limits are not dollar caps. The original prepared directory stays unchanged.
+Keep the output private. Inspect `evolution.json` for decisions, score changes,
+admissions and the selected digest, `best.py` for the selected source,
+`review-*/` for receipts and `v*/project/` for each version's evaluation and
+runtime records. With the combined command these are under `evolution/`.
+The status `budget_exhausted` means the batch limit was reached. Verify actual
+paired measurements and skipped actions separately. Each inner batch supports
+the normal core resume command using its own config and batch ID. Automatic
+restart of the outer controller is not supported.
 
 ## Inspect and resume
 

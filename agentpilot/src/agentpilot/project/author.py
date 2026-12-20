@@ -31,16 +31,20 @@ Define these functions in the 'source' field using these exact names:
   Track interactions between requirements, especially collisions and boundary conditions.
   Only test behavior defined by the user or logically implied by the contract.
 - development(): return a list of (dimension_string, input) PAIRS. One realistic input
-  per pair. Use different inputs. Cover every requirement, boundaries and complex interactions
-  that would defeat plausible shortcuts. Choose based on coverage, usually 8 to 12 pairs.
-  Check that every input respects the domain and can be parsed by reference(data).
+  per pair. Allocate the number of pairs by coverage and the user's priorities. Use at
+  least two distinct inputs. Prefer cases that reveal different plausible mistakes,
+  including interactions across requirements. Keep each failure interpretable. Stop
+  adding cases once further variations give no new evidence. Check the domain and
+  confirm reference(data) can parse each input.
 Use native Python dicts and lists as JSON values. Never call json.dumps. Be concise.
 If given a preparation_error, correct the root cause. Do not weaken the requirements."""
 
 CONTROLS = """Independently solve the two supplied inputs according to the user goal
 and contract. For each, give a correct JSON output and a plausible wrong JSON output
 representing a real regression. Encode each complete output as a JSON string in the
-matching field. The fields correct_0 and wrong_0 refer to inputs[0], and correct_1 and
+matching field. Compute the returned output value for each input. Never echo
+the input object. Each wrong output must differ from the corresponding correct output.
+The fields correct_0 and wrong_0 refer to inputs[0], and correct_1 and
 wrong_1 to inputs[1]. Return no code. Recheck the calculation if a check failed."""
 
 REVIEW = """Audit the observed development answers against the original user goal and
@@ -92,6 +96,9 @@ def author(client, model, folder, role, instruction, data, validate):
         if response.get("blocked", "none").strip().lower() not in ("none", ""):
             raise ValueError(response["blocked"])
         source = response["source"]
+        lines = source.strip().splitlines()
+        if len(lines) >= 3 and lines[0] in ("```python", "```") and lines[-1] == "```":
+            source = "\n".join(lines[1:-1]) + "\n"
         if role == "adapter":
             source += "\nCONTRACT = " + repr(response["contract"]) + "\n"
         try:
@@ -120,7 +127,7 @@ def independent_controls(image, goal, source, contract, dev, results, folder, mo
     for attempt in range(3):
         path = folder / f"controls-{attempt}.json"
         try:
-            reply, _ = ask(
+            reply, cost = ask(
                 client,
                 model,
                 path,
@@ -132,6 +139,8 @@ def independent_controls(image, goal, source, contract, dev, results, folder, mo
                 [x, json.loads(reply[f"correct_{i}"]), json.loads(reply[f"wrong_{i}"])]
                 for i, x in enumerate(inputs)
             ]
+            if any(canonical_json(y) == canonical_json(w) for _, y, w in controls):
+                raise InvalidResponse("A positive and negative answer were identical. Solve again.", cost)
             check_controls(image, source, controls)
             return source, controls
         except (InvalidResponse, json.JSONDecodeError) as exc:

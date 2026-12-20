@@ -1,0 +1,428 @@
+"""Test proposed changes privately. Only verified checks can start a new run."""
+
+from __future__ import annotations
+
+import ast
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from pprint import pformat
+
+from agentpilot.domain.common import canonical_json
+from agentpilot.evaluation.open_ended import Suite, calibrate_evaluation
+
+from .author import author
+from .checks import answers, check_controls, check_inputs, design, matches, measure
+from .models import ask, save
+from .proposals import (
+    ADJUDICATE,
+    CONFIRM,
+    MUTANT,
+    PAIR,
+    REGRESSION,
+    REVIEW,
+    WITNESS,
+    Proposal,
+)
+from .repository import functions
+
+
+class Rejected(ValueError):
+    """Keep the active evaluation. Only public diagnostics can go to the proposer."""
+
+
+@dataclass(frozen=True)
+class Revision:
+    binding: str
+    suite: Suite
+    changed_answers: int
+    evaluator_changed: bool
+    evidence: str
+
+
+def inputs(suite):
+    return [
+        [
+            task.dimension,
+            json.loads(task.development)["input"],
+            json.loads(task.validation)["input"],
+        ]
+        for task in suite.tasks
+    ]
+
+
+def build_binding(reference, contract, controls, pairs):
+    # The trusted host binds frozen data. The reference author has no way to choose it.
+    return (
+        reference.rstrip()
+        + "\n\nCONTRACT = "
+        + repr(contract)
+        + "\n\ndef controls():\n    return "
+        + pformat(controls, width=100)
+        + "\n\ndef tasks():\n    return "
+        + pformat(pairs, width=100)
+        + "\n"
+    )
+
+
+def labels(suite):
+    return [
+        json.loads(c.specification)["expected"]
+        for c in suite.development + suite.validation
+    ]
+
+
+@dataclass
+class Calibration:
+    client: object
+    model: str
+    folder: Path
+    image: str
+    contract: str
+    suite: Suite
+    controls: list
+    binding: str
+    program: str
+    mode: str
+
+    @property
+    def public(self):
+        return {"goal": self.suite.goal, "contract": self.contract}
+
+    def request(self, role, prompt, data, fields):
+        reply, _ = ask(
+            self.client,
+            self.model,
+            self.folder / (role + ".json"),
+            prompt,
+            {**self.public, **data},
+            fields,
+        )
+        return reply
+
+    def witness(self, role, prompt, requirement, examples=()):
+        # Neither the observed answers nor hidden inputs go into implementation prompts.
+        def validate(source):
+            names = {
+                node.name
+                for node in ast.parse(source).body
+                if isinstance(node, ast.FunctionDef)
+            }
+            if "reference" not in names and "solve" in names:
+                # This is a fresh independent implementation. The author may use
+                # the function name from the public interface.
+                source += "\nreference = solve\n"
+            public_input = json.loads(self.suite.development[0].specification)["input"]
+            (row,) = answers(self.image, source, "reference", [public_input])
+            if "error" in row:
+                raise ValueError(
+                    "The generated reference cannot run on a development input."
+                )
+
+            return source
+
+        _, source = author(
+            self.client,
+            self.model,
+            self.folder,
+            role,
+            prompt,
+            {
+                **self.public,
+                "highlighted_clause": requirement,
+                "unlabeled_inputs": examples,
+            },
+            validate,
+        )
+        check_controls(self.image, source, self.controls)
+        return source
+
+    def pair(self, fresh):
+        if not fresh:
+            return []
+        keys = {f"case_{i}": [p["dimension"], p["input"]] for i, p in enumerate(fresh)}
+        data = {"development": keys}
+        seen = {
+            canonical_json(json.loads(c.specification)["input"])
+            for c in self.suite.development
+        }
+        seen.update(canonical_json(p["input"]) for p in fresh)
+        # Reject a copied public input before any private measurement. A failed
+        # private comparison never generates feedback for the pair author.
+        for role in ("comparison", "comparison-retry"):
+            reply = self.request(role, PAIR, data, tuple(keys))
+            try:
+                pairs = [
+                    [*keys[key], json.loads(reply[key], strict=False)] for key in keys
+                ]
+                distinct = {canonical_json(right) for _, _, right in pairs}
+                if not (seen & distinct) and len(distinct) == len(pairs):
+                    return pairs
+            except json.JSONDecodeError:
+                pass
+            data["instruction"] = (
+                "Create different inputs. Return valid JSON strings with fresh values."
+            )
+        raise Rejected("The comparison author could not produce distinct inputs.")
+
+    def verify(self, proposal: Proposal):
+        independent = None
+        probes = proposal.probes
+        if not probes and proposal.action == "repair_evaluator":
+            specs = [json.loads(c.specification) for c in self.suite.development]
+            independent = self.witness(
+                "witness", WITNESS, proposal.requirement, [s["input"] for s in specs]
+            )
+            rows = answers(
+                self.image, independent, "reference", [s["input"] for s in specs]
+            )
+            probes = [
+                {"dimension": c.dimension, "input": s["input"], "expected": r["answer"]}
+                for c, s, r in zip(self.suite.development, specs, rows, strict=True)
+                if "answer" in r and not matches(r, s["expected"])
+            ]
+            if not probes:
+                raise Rejected(
+                    "Independent execution reproduced the existing development targets."
+                )
+        drafts = {f"case_{i}": probe for i, probe in enumerate(probes)}
+        review = self.request("review", REVIEW, {"checks": drafts}, tuple(drafts))
+        probes = [
+            probe
+            for key, probe in drafts.items()
+            if review[key].strip().lower() == "accept"
+        ]
+        if not probes:
+            raise Rejected(
+                "Development review declined the probes. "
+                + " ".join(review.values())[:1200]
+            )
+        independent = independent or self.witness(
+            "witness", WITNESS, proposal.requirement, [p["input"] for p in probes]
+        )
+        predictions = answers(
+            self.image, independent, "reference", [p["input"] for p in probes]
+        )
+        probes = [
+            p
+            for p, r in zip(probes, predictions, strict=True)
+            if matches(r, p["expected"])
+        ]
+        if not probes:
+            raise Rejected(
+                "Independent execution disagreed with the proposed development answers."
+            )
+        known = inputs(self.suite)
+        old_dev = {canonical_json(x) for _, x, _ in known}
+        fresh = [p for p in probes if canonical_json(p["input"]) not in old_dev]
+        if self.mode == "evaluator":
+            fresh = []
+        check_inputs(
+            [(d, x) for d, a, b in known for x in (a, b)]
+            + [(p["dimension"], p["input"]) for p in fresh]
+        )
+        examples = [p["input"] for p in probes]
+        independent_rows = [{"answer": p["expected"]} for p in probes]
+        observed = answers(self.image, self.binding, "reference", examples)
+        repair = canonical_json(observed) != canonical_json(independent_rows)
+        if repair and self.mode == "tasks":
+            raise Rejected(
+                "The supplied evaluator disagrees with the probes and is locked."
+            )
+        if not repair and not fresh:
+            raise Rejected(
+                "The probes reproduce the current answers without extending coverage."
+            )
+
+        reference = independent if repair else self.binding
+        check = independent
+        if repair:
+            # Resolve disagreement on development examples only. The new grader
+            # still needs a second implementation to confirm every changed answer.
+            for role, prompt in (
+                ("confirmation", CONFIRM),
+                ("adjudication", ADJUDICATE),
+            ):
+                check = self.witness(role, prompt, proposal.requirement, examples)
+                verdicts = answers(self.image, check, "reference", examples)
+                if canonical_json(verdicts) == canonical_json(independent_rows):
+                    break
+            else:
+                raise Rejected(
+                    "The proposed grader repair lacks independent confirmation."
+                )
+
+        mutant = None
+        if repair:
+            # A real correction must not smuggle in unrelated task changes.
+            disputed = {
+                canonical_json(p["input"])
+                for p, row in zip(probes, observed, strict=True)
+                if not matches(row, p["expected"])
+            }
+            fresh = [p for p in fresh if canonical_json(p["input"]) in disputed]
+        else:
+            # Settle the hypothesis on public evidence before drawing a private pair.
+            # Direct failures and regression challenges need different controls.
+            rows = answers(
+                self.image, self.program, "solve", [p["input"] for p in fresh]
+            )
+            misses = [
+                p
+                for p, r in zip(fresh, rows, strict=True)
+                if not matches(r, p["expected"])
+            ]
+            if misses:
+                fresh = misses
+            else:
+                mutant, fresh = self.challenge(prior=self.suite, fresh=fresh)
+        additions = self.pair(fresh)
+        pairs = known + additions
+        binding = build_binding(reference, self.contract, self.controls, pairs)
+        contract, updated, controls = design(self.image, self.suite.goal, binding)
+        if (
+            contract != self.contract
+            or canonical_json(controls) != canonical_json(self.controls)
+            or canonical_json(inputs(updated)) != canonical_json(pairs)
+        ):
+            raise Rejected(
+                "The reference changed the public contract or frozen inputs."
+            )
+        n = len(known)
+        prior = Suite(self.suite.goal, updated.tasks[:n])
+        changed = sum(
+            canonical_json(x) != canonical_json(y)
+            for x, y in zip(labels(self.suite), labels(prior), strict=True)
+        )
+        if changed and not repair:
+            raise Rejected("Existing answers changed without a confirmed defect.")
+        extra = updated.tasks[n:]
+        # Check all changed behavior including private examples locally. A private
+        # disagreement cannot trigger a rewrite using the private input or answer.
+        cases = updated.tasks if repair else extra
+        if cases:
+            audit = Suite(self.suite.goal, cases)
+            values = [
+                json.loads(c.specification)["input"]
+                for c in audit.development + audit.validation
+            ]
+            results = answers(self.image, check, "reference", values)
+            if not all(
+                matches(r, y) for r, y in zip(results, labels(audit), strict=True)
+            ):
+                raise Rejected(
+                    "Independent verification of the revised evaluation failed."
+                )
+        if repair:
+            if updated == self.suite:
+                raise Rejected("There is no change to a scored answer or input.")
+            evidence = "confirmed_reference_error"
+        else:
+            evidence = self.discriminate(prior, extra, mutant)
+        return Revision(binding, updated, changed, repair, evidence)
+
+    def challenge(self, prior, fresh):
+        # Otherwise require an executable negative control that the old checks miss.
+        # This control never enters the Git repository, policy or program archive.
+        mutant, _ = author(
+            self.client,
+            self.model,
+            self.folder,
+            "challenge",
+            MUTANT,
+            {
+                **self.public,
+                "source": self.program,
+                "probe_inputs": [[p["dimension"], p["input"]] for p in fresh],
+                "development": [
+                    json.loads(case.specification) for case in prior.development
+                ],
+            },
+            functions,
+        )
+        outcomes = answers(self.image, mutant, "solve", [p["input"] for p in fresh])
+        exposed = [
+            p
+            for p, row in zip(fresh, outcomes, strict=True)
+            if "answer" in row and not matches(row, p["expected"])
+        ]
+        if not exposed:
+            raise Rejected(
+                "The proposed development inputs could not expose a plausible shortcut."
+            )
+        return mutant, exposed
+
+    def discriminate(self, prior, extra, mutant):
+        # The real program is allowed to fail a new task even before saturation.
+        addition = Suite(prior.goal, extra)
+        development = measure(self.image, self.program, addition.development)
+        if all(not row["passed"] for row in development.values()):
+            comparison = measure(self.image, self.program, addition.validation)
+            if all(not row["passed"] for row in comparison.values()):
+                return "confirmed_program_gap"
+            raise Rejected("The new paired checks lack corroborating evidence.")
+
+        if mutant is None:
+            raise Rejected("Development measurements did not reproduce.")
+        challenge = Challenge(self, mutant, addition)
+        result = calibrate_evaluation(prior.goal, "reference", challenge, suite=prior)
+        save(self.folder / "challenge-result.json", result.attempts)
+        if result.suite.tasks != prior.tasks + extra:
+            raise Rejected(
+                "The proposed mechanism did not establish new discriminatory power. "
+                "Investigate a different mechanism or proceed with program research."
+            )
+        return "confirmed_regression"
+
+
+class Challenge:
+    """Bind the independent reference and disposable control to the core calibrator."""
+
+    def __init__(self, context, mutant, addition):
+        self.context = context
+        self.mutant = mutant
+        self.addition = addition
+
+    def challenge(self, goal, incumbent, development):
+        return "disposable"
+
+    def evaluate(self, version, cases):
+        ctx = self.context
+        if version == "reference":
+            source, mode = ctx.binding, "reference"
+        else:
+            source, mode = self.mutant, "solve"
+        specs = [json.loads(c.specification) for c in cases]
+        rows = answers(ctx.image, source, mode, [s["input"] for s in specs])
+        if any("error" in row for row in rows):
+            raise Rejected("A control failed to execute during calibration.")
+        return {
+            case.task_id: matches(row, s["expected"])
+            for case, s, row in zip(cases, specs, rows, strict=True)
+        }
+
+    def review(self, goal, incumbent, challenger):
+        # Use the development side only. The reviewer never sees source or labels.
+        ctx = self.context
+        rows = measure(ctx.image, self.mutant, self.addition.development)
+        for index, row in enumerate(rows.values()):
+            if row["passed"] or "error" in row:
+                return None
+            choices = sorted([row["answer"], row["expected"]], key=canonical_json)
+            review = ctx.request(
+                f"regression-{index}",
+                REGRESSION,
+                {"input": row["input"], "A": choices[0], "B": choices[1]},
+                ("winner", "reason"),
+            )
+            correct = (
+                "A"
+                if canonical_json(choices[0]) == canonical_json(row["expected"])
+                else "B"
+            )
+            if review["winner"].strip() != correct:
+                return None
+        return "The control lost the independently reviewed behavior."
+
+    def design(self, goal, development, gap):
+        return self.addition.tasks

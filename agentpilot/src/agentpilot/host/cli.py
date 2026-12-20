@@ -37,6 +37,18 @@ def parser() -> argparse.ArgumentParser:
     prepare.add_argument("--execute", action="store_true", help="also start a paid core run after preparation")
     prepare.add_argument("--rounds", type=int, help="number of actions for --execute")
     prepare.add_argument("--env-file", type=Path)
+    prepare.add_argument("--evolve-batches", type=int,
+                         help="opt into a bounded outer loop with --execute (supplied adapters stay fixed)")
+    evolve = actions.add_parser("evolve", help="run paid RSI batches from a prepared Python JSON project")
+    evolve.add_argument("--config", type=Path, required=True, help="prepared runtime.toml")
+    evolve.add_argument("--output", type=Path, required=True, help="fresh, private research directory")
+    evolve.add_argument("--batches", type=int, required=True, help="maximum number of program batches")
+    evolve.add_argument("--rounds", type=int, default=1, help="attempted actions per batch")
+    evolve.add_argument("--reviews", type=int, default=2, help="maximum evaluation proposals per boundary")
+    evolve.add_argument("--mode", choices=("auto", "fixed", "tasks", "evaluator", "both"), default="auto",
+                        help="authorize changes in a private copy. auto preserves supplied evaluations")
+    evolve.add_argument("--outer-model", help="optional OpenRouter model for evaluation research only")
+    evolve.add_argument("--env-file", type=Path)
     return result
 
 
@@ -53,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 payload = install_skills(host=arguments.host, components=tuple(arguments.components), skill_dir=arguments.skill_dir)
         elif arguments.command == "doctor":
-            from agentpilot.app.runtime_config import load_app_config  # noqa: F401 -- local import check only
+            from agentpilot.app.runtime_config import load_app_config
 
             payload = {
                 "status": "installation_ok", "python": sys.executable,
@@ -62,6 +74,18 @@ def main(argv: list[str] | None = None) -> int:
                 "model_probe_performed": False, "worker_probe_performed": False,
                 "note": "The skill guides the current agent. Formal runs require their own valid configuration, environment adapter, worker and model providers; these have not been checked.",
             }
+        elif arguments.action == "evolve":
+            from agentpilot.app.cli import _load_env_file, _write_runtime_error
+            from agentpilot.project.evolution import evolve
+
+            if arguments.env_file is not None:
+                _load_env_file(arguments.env_file)
+            try:
+                payload = evolve(config=arguments.config, output=arguments.output,
+                                 batches=arguments.batches, rounds=arguments.rounds,
+                                 reviews=arguments.reviews, mode=arguments.mode, outer_model=arguments.outer_model)
+            except Exception as exc:  # noqa: BLE001 - sanitize runtime errors
+                return _write_runtime_error(exc)
         elif arguments.action == "prepare":
             from agentpilot.app.cli import (
                 _load_env_file,
@@ -78,11 +102,21 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("specify --execute and a positive --rounds together")
             if arguments.env_file is not None:
                 _load_env_file(arguments.env_file)
+            if arguments.evolve_batches is not None and (not arguments.execute or arguments.evolve_batches < 1):
+                raise ValueError("--evolve-batches requires --execute and a positive batch count")
             payload = prepare(
                 goal=arguments.goal, program=arguments.program, adapter=arguments.adapter,
                 model=arguments.model, output=arguments.output, generate_missing=arguments.generate_missing,
             )
-            if arguments.execute:
+            if arguments.evolve_batches:
+                from agentpilot.project.evolution import evolve
+
+                try:
+                    payload = evolve(config=Path(payload["config"]), output=arguments.output / "evolution",
+                                     batches=arguments.evolve_batches, rounds=arguments.rounds)
+                except Exception as exc:  # noqa: BLE001 - sanitize runtime errors
+                    return _write_runtime_error(exc)
+            elif arguments.execute:
                 try:
                     result = run_batch(
                         load_app_config(payload["config"]), run_id=payload["run_id"],

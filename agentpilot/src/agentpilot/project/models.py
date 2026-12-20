@@ -10,6 +10,10 @@ from agentpilot.domain.common import canonical_json, stable_id
 from agentpilot.providers import CompletionRequest, OpenRouterAdapter, ProviderError
 
 
+class DispatchError(ValueError):
+    """Do not continue a paid loop after an ambiguous call or broken accounting."""
+
+
 class InvalidResponse(ValueError):
     """A billed response arrived but failed its output contract."""
 
@@ -61,26 +65,26 @@ def ask(client, model, path, instruction, data, fields):
         try:
             pending.touch(exist_ok=False)
         except FileExistsError:
-            raise ValueError(f"Check unresolved request at {pending} before continuing") from None
+            raise DispatchError(f"Check unresolved request at {pending} before continuing") from None
         try:
             receipt = client.complete(request)
         except ProviderError as exc:
-            raise ValueError(f"Provider request failed. Check unresolved request at {pending}") from exc
+            raise DispatchError(f"Provider request failed. Check unresolved request at {pending}") from exc
         save(path, {"key": key, "receipt": receipt})
         pending.unlink()
     row = json.loads(path.read_text(encoding="utf-8"))
     receipt = row["receipt"]
     if row["key"] != key:
-        raise ValueError("request changed since dispatch")
+        raise DispatchError("request changed since dispatch")
     if not receipt["attestation_id"] or receipt["accounting_status"] != "provider_reported":
-        raise ValueError(f"model cost unknown. Check {path}")
+        raise DispatchError(f"model cost unknown. Check {path}")
     if receipt["raw_finish_reason"] == "length":
         raise InvalidResponse(
             "Response truncated. Use compact code and generate repetitive inputs with loops.",
             receipt["cost_usd"],
         )
     if receipt["defect"] or not receipt["text"]:
-        raise ValueError(f"model response failed. Check {path}")
+        raise DispatchError(f"model response failed. Check {path}")
     try:
         result = json.loads(receipt["text"])
     except json.JSONDecodeError as exc:

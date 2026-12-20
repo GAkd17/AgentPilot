@@ -50,6 +50,26 @@ update policy after a rejected attempt. Inspect `execution/*/measurements.json` 
 run database before reporting success. Report improvements separately from successful
 execution. For interruptions keep the same workspace and use `resume`.
 
+## When the task or grading is open-ended
+
+For an authorized multi-batch experiment, use the prepared config with the installed
+launcher. Use this route only for the Python JSON project interface.
+
+```text
+project evolve --config /fresh/task/runtime.toml --output /fresh/study --batches N --rounds R --mode both
+```
+
+Choose the scope from the user's inputs. Preserve supplied tasks with `evaluator`,
+preserve the supplied grader with `tasks`, and use `both` when the host prepared
+both from an open goal. Keep an authoritative benchmark fixed with its ordinary
+runner. The `auto` default locks supplied adapter files. The evaluation proposer
+can revise the evaluation between program batches within the selected scope.
+The review budget counts decisions, each of which can use multiple model calls.
+Check `evolution.json`, `best.py` and each version's measured actions. Separate
+task additions and corrected grading from gains on the same independently
+verified cases. Flag unresolved discrepancies. See the
+[workflow guide](https://github.com/HKUDS/AgentPilot/blob/main/agentpilot/docs/host-coding.md#improving-an-open-ended-evaluation).
+
 ## Other projects
 
 Adapt the project in its own language and runtime. Keep an existing benchmark, grader
