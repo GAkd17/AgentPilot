@@ -8,7 +8,7 @@ from pathlib import Path
 
 from agentpilot.app.cli import run_batch
 from agentpilot.app.runtime_config import load_app_config
-from agentpilot.domain.common import require_text
+from agentpilot.domain.common import canonical_json, require_text
 from agentpilot.evaluation.open_ended import Suite
 
 from .calibration import Calibration, Rejected
@@ -16,7 +16,7 @@ from .checks import measure
 from .environment import load_snapshot
 from .models import DispatchError, provider, save
 from .prepare import digest, prepare
-from .proposals import propose
+from .proposals import investigate, propose
 from .repository import Repository
 
 MODES = ("auto", "fixed", "tasks", "evaluator", "both")
@@ -115,11 +115,34 @@ def _select(archive, scores, incumbent):
     )
 
 
-def _review(project, source, client, model, mode, folder, history, can_finish):
+def _review(project, source, client, model, mode, folder, history, can_finish, exposed):
     snap = project.snapshot
     dev = measure(snap["image"], source, project.suite.development)
     decision = {"before": project.suite.suite_id}
+    context = Calibration(
+        client,
+        model,
+        folder,
+        snap["image"],
+        snap["contract"],
+        project.suite,
+        snap["controls"],
+        project.binding,
+        source,
+        mode,
+        exposed,
+    )
     try:
+        experiment = investigate(client, model, folder, project, source, dev, history)
+        trials = experiment.get("trials", {})
+        exposed.update(
+            canonical_json(row["prediction"]["input"]) for row in trials.values()
+        )
+        decision["trials"] = len(trials)
+        if trials:
+            decision["hypothesis"] = experiment["hypothesis"]
+            context.simulate(experiment)
+            save(folder / "observations.json", experiment)
         proposal = propose(
             client,
             model,
@@ -130,7 +153,9 @@ def _review(project, source, client, model, mode, folder, history, can_finish):
             source=source,
             development=dev,
             history=history,
+            experiment=experiment,
         )
+        exposed.update(canonical_json(p["input"]) for p in proposal.probes)
         decision.update(
             action=proposal.action,
             reason=proposal.reason,
@@ -144,18 +169,6 @@ def _review(project, source, client, model, mode, folder, history, can_finish):
             raise Rejected(
                 "Completion has not been established. Investigate the remaining gaps."
             )
-        context = Calibration(
-            client,
-            model,
-            folder,
-            snap["image"],
-            snap["contract"],
-            project.suite,
-            snap["controls"],
-            project.binding,
-            source,
-            mode,
-        )
         revision = context.verify(proposal)
         decision.update(
             status="accepted",
@@ -164,6 +177,7 @@ def _review(project, source, client, model, mode, folder, history, can_finish):
             corrected=revision.changed_answers,
             evaluator_changed=revision.evaluator_changed,
             evidence=revision.evidence,
+            shared_errors=revision.shared_errors,
         )
         return decision, revision
     except DispatchError:
@@ -216,6 +230,9 @@ def _execute(project, batch_id, rounds, archive, scores):
         action.update(commit=child, program=key, admission=fate)
         public.append(
             {
+                "development_passes": [
+                    key for key, row in data["development"].items() if row["passed"]
+                ],
                 "development_failures": [
                     {
                         "dimension": row["dimension"],
@@ -226,7 +243,7 @@ def _execute(project, batch_id, rounds, archive, scores):
                     }
                     for row in data["development"].values()
                     if not row["passed"]
-                ]
+                ],
             }
         )
         if fate == "admitted":
@@ -270,6 +287,7 @@ def evolve(
         "versions": [],
     }
     history = []
+    exposed = set()
 
     def checkpoint(status):
         report.update(
@@ -303,13 +321,20 @@ def evolve(
                     folder,
                     history,
                     can_finish,
+                    exposed,
                 )
                 save(folder / "decision.json", decision)
                 report["decisions"].append({"review": folder.name, **decision})
                 history.append(
                     {
                         k: decision[k]
-                        for k in ("action", "reason", "status", "feedback")
+                        for k in (
+                            "action",
+                            "hypothesis",
+                            "reason",
+                            "status",
+                            "feedback",
+                        )
                         if k in decision
                     }
                 )

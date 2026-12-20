@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from pprint import pformat
 
@@ -13,14 +13,16 @@ from agentpilot.evaluation.open_ended import Suite, calibrate_evaluation
 
 from .author import author
 from .checks import answers, check_controls, check_inputs, design, matches, measure
-from .models import ask, save
+from .models import DispatchError, ask, save
 from .proposals import (
     ADJUDICATE,
     CONFIRM,
+    CORRECTIONS,
     MUTANT,
     PAIR,
     REGRESSION,
     REVIEW,
+    SIMULATE,
     WITNESS,
     Proposal,
 )
@@ -38,6 +40,7 @@ class Revision:
     changed_answers: int
     evaluator_changed: bool
     evidence: str
+    shared_errors: int = 0
 
 
 def inputs(suite):
@@ -84,6 +87,8 @@ class Calibration:
     binding: str
     program: str
     mode: str
+    exposed: set[str] = field(default_factory=set)
+    simulation: str | None = field(default=None, init=False)
 
     @property
     def public(self):
@@ -121,6 +126,9 @@ class Calibration:
 
             return source
 
+        # The generated interface summary may itself prescribe the faulty
+        # algorithm. Give one independent author only the original request.
+        spec = {"goal": self.suite.goal} if role == "simulation" else self.public
         _, source = author(
             self.client,
             self.model,
@@ -128,7 +136,7 @@ class Calibration:
             role,
             prompt,
             {
-                **self.public,
+                **spec,
                 "highlighted_clause": requirement,
                 "unlabeled_inputs": examples,
             },
@@ -136,6 +144,29 @@ class Calibration:
         )
         check_controls(self.image, source, self.controls)
         return source
+
+    def simulate(self, experiment):
+        """Obtain a blind implementation before interpreting suspicious agreement."""
+        trials = experiment.get("trials", {})
+        if not any(
+            not matches(t["grader"], t["prediction"]["expected"])
+            for t in trials.values()
+        ):
+            return
+        examples = [row["prediction"]["input"] for row in trials.values()]
+        try:
+            source = self.witness(
+                "simulation", SIMULATE, experiment["requirement"], examples
+            )
+            results = answers(self.image, source, "reference", examples)
+        except DispatchError:
+            raise
+        except (ValueError, SyntaxError, TypeError) as exc:
+            save(self.folder / "simulation-error.json", {"type": type(exc).__name__})
+            return
+        self.simulation = source
+        for trial, result in zip(trials.values(), results, strict=True):
+            trial["simulation"] = result
 
     def pair(self, fresh):
         if not fresh:
@@ -147,6 +178,7 @@ class Calibration:
             for c in self.suite.development
         }
         seen.update(canonical_json(p["input"]) for p in fresh)
+        seen.update(self.exposed)
         # Reject a copied public input before any private measurement. A failed
         # private comparison never generates feedback for the pair author.
         for role in ("comparison", "comparison-retry"):
@@ -165,26 +197,65 @@ class Calibration:
             )
         raise Rejected("The comparison author could not produce distinct inputs.")
 
+    def audit_targets(self, proposal):
+        public = proposal.audit or [
+            (case.dimension, json.loads(case.specification)["input"])
+            for case in self.suite.development
+        ]
+        unique = {canonical_json(x): (dim, x) for dim, x in public}
+        examples = [x for _, x in unique.values()]
+        observed = answers(self.image, self.binding, "reference", examples)
+
+        def sources():
+            if self.simulation:
+                yield self.simulation
+            yield self.witness("witness", WITNESS, proposal.requirement, examples)
+
+        for source in sources():
+            rows = answers(self.image, source, "reference", examples)
+            probes = [
+                {"dimension": dim, "input": x, "expected": r["answer"]}
+                for (dim, x), before, r in zip(
+                    unique.values(), observed, rows, strict=True
+                )
+                if "answer" in r and not matches(before, r["answer"])
+            ]
+            if probes:
+                return source, probes
+        raise Rejected("Independent execution reproduced the public targets.")
+
+    def review_corrections(self, updated):
+        """Blindly check every changed public answer, including incidental changes."""
+        specs = [json.loads(c.specification) for c in updated.development]
+        old = answers(
+            self.image, self.binding, "reference", [s["input"] for s in specs]
+        )
+        cases, winners, previous = {}, {}, []
+        for index, (spec, prior) in enumerate(zip(specs, old, strict=True)):
+            if "answer" not in prior or matches(prior, spec["expected"]):
+                continue
+            a, b = sorted([prior["answer"], spec["expected"]], key=canonical_json)
+            key = f"case_{index}"
+            cases[key] = {"input": spec["input"], "A": a, "B": b}
+            winners[key] = "B" if matches(prior, a) else "A"
+            previous.append(prior["answer"])
+        if not cases:
+            return 0
+        review = self.request(
+            "corrections", CORRECTIONS, {"cases": cases}, tuple(cases)
+        )
+        if any(review[k].strip().upper() != winner for k, winner in winners.items()):
+            raise Rejected("Blind comparison did not support every public correction.")
+        results = answers(
+            self.image, self.program, "solve", [c["input"] for c in cases.values()]
+        )
+        return sum(matches(row, y) for row, y in zip(results, previous, strict=True))
+
     def verify(self, proposal: Proposal):
         independent = None
         probes = proposal.probes
         if not probes and proposal.action == "repair_evaluator":
-            specs = [json.loads(c.specification) for c in self.suite.development]
-            independent = self.witness(
-                "witness", WITNESS, proposal.requirement, [s["input"] for s in specs]
-            )
-            rows = answers(
-                self.image, independent, "reference", [s["input"] for s in specs]
-            )
-            probes = [
-                {"dimension": c.dimension, "input": s["input"], "expected": r["answer"]}
-                for c, s, r in zip(self.suite.development, specs, rows, strict=True)
-                if "answer" in r and not matches(r, s["expected"])
-            ]
-            if not probes:
-                raise Rejected(
-                    "Independent execution reproduced the existing development targets."
-                )
+            independent, probes = self.audit_targets(proposal)
         drafts = {f"case_{i}": probe for i, probe in enumerate(probes)}
         review = self.request("review", REVIEW, {"checks": drafts}, tuple(drafts))
         probes = [
@@ -197,12 +268,19 @@ class Calibration:
                 "Development review declined the probes. "
                 + " ".join(review.values())[:1200]
             )
+        examples = [p["input"] for p in probes]
+        # The pre-decision simulation can serve as a witness only for answers
+        # it actually corroborates. Otherwise use the ordinary blind audit.
+        if independent is None and self.simulation:
+            rows = answers(self.image, self.simulation, "reference", examples)
+            if all(
+                matches(r, p["expected"]) for p, r in zip(probes, rows, strict=True)
+            ):
+                independent = self.simulation
         independent = independent or self.witness(
-            "witness", WITNESS, proposal.requirement, [p["input"] for p in probes]
+            "witness", WITNESS, proposal.requirement, examples
         )
-        predictions = answers(
-            self.image, independent, "reference", [p["input"] for p in probes]
-        )
+        predictions = answers(self.image, independent, "reference", examples)
         probes = [
             p
             for p, r in zip(probes, predictions, strict=True)
@@ -229,6 +307,8 @@ class Calibration:
             raise Rejected(
                 "The supplied evaluator disagrees with the probes and is locked."
             )
+        if not repair and proposal.action == "repair_evaluator":
+            raise Rejected("The proposed correction agrees with the active grader.")
         if not repair and not fresh:
             raise Rejected(
                 "The probes reproduce the current answers without extending coverage."
@@ -313,13 +393,15 @@ class Calibration:
                 raise Rejected(
                     "Independent verification of the revised evaluation failed."
                 )
+        shared_errors = 0
         if repair:
             if updated == self.suite:
                 raise Rejected("There is no change to a scored answer or input.")
             evidence = "confirmed_reference_error"
+            shared_errors = self.review_corrections(updated)
         else:
             evidence = self.discriminate(prior, extra, mutant)
-        return Revision(binding, updated, changed, repair, evidence)
+        return Revision(binding, updated, changed, repair, evidence, shared_errors)
 
     def challenge(self, prior, fresh):
         # Otherwise require an executable negative control that the old checks miss.

@@ -11,7 +11,7 @@ from agentpilot.project import author, checks, evolution
 from agentpilot.project.calibration import Calibration, Rejected, inputs
 from agentpilot.project.models import DispatchError
 from agentpilot.project.prepare import digest, prepare
-from agentpilot.project.proposals import Proposal, propose
+from agentpilot.project.proposals import Proposal, investigate, propose
 from agentpilot.project.repository import Repository
 from test_project_adapter import ADAPTER, GOAL, PROGRAM, receipt, run_fixture
 
@@ -41,6 +41,16 @@ def plan(action, *cases):
     )
 
 
+def experiment(*cases):
+    return receipt(
+        {
+            "hypothesis": "Changing spelling can change the number of unique words.",
+            "requirement": "unique words",
+            "trials": json.dumps(cases),
+        }
+    )
+
+
 class EvolutionTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -52,6 +62,9 @@ class EvolutionTests(unittest.TestCase):
             patch("agentpilot.project.prepare.resolve_image", return_value="image")
         )
         self.client = Mock()
+        self.experiment = self.enterContext(
+            patch.object(evolution, "investigate", return_value={})
+        )
         self.provider = self.enterContext(
             patch.object(evolution, "provider", return_value=self.client)
         )
@@ -121,8 +134,116 @@ class EvolutionTests(unittest.TestCase):
         self.assertEqual(out["decisions"], [])
         self.assertEqual(before, snapshot.read_bytes())
         self.provider.assert_not_called()
+        self.experiment.assert_not_called()
         with self.assertRaises(FileExistsError):
             evolution.evolve(config=config, output=self.root / "fixed", batches=1)
+
+    def test_shared_mistake_requires_blind_confirmation_and_a_fresh_comparison(self):
+        self.experiment.side_effect = investigate
+        config = self.seed(
+            WEAK, ADAPTER.replace("len(set(data))", "len({v.lower() for v in data})")
+        )
+        self.client.complete.side_effect = [
+            experiment(probe(["alpha", "beta"], 2), probe(["a", "A"], 2)),
+            receipt({"source": REFERENCE}),
+            plan("repair_evaluator", "trial_1"),
+            receipt({"case_0": "accept"}),
+            receipt({"source": REFERENCE}),
+            receipt({"case_0": '["alpha","beta"]'}),
+            receipt({"case_0": '["Fresh","fresh"]'}),
+            receipt({"case_2": "B"}),
+        ]
+        with patch.object(evolution, "run_batch", return_value=self.batch()):
+            report = evolution.evolve(
+                config=config, output=self.root / "result", mode="both", batches=1
+            )
+        (decision,) = report["decisions"]
+        self.assertEqual(decision["trials"], 2)
+        self.assertEqual(decision["evidence"], "confirmed_reference_error")
+        self.assertEqual(decision["shared_errors"], 1)
+        self.assertEqual(decision["added"], 1)
+        self.assertEqual(report["selected"], report["initial"])
+        self.assertEqual(report["scores"][report["selected"]]["comparison"], 2)
+        prompts = [
+            json.loads(call.args[0].prompt)
+            for call in self.client.complete.call_args_list
+        ]
+        self.assertNotIn("expected", json.dumps(prompts[0]))
+        blind_fields = {"goal", "highlighted_clause", "unlabeled_inputs"}
+        self.assertEqual(set(prompts[1]), blind_fields)
+        self.assertEqual(set(prompts[4]), blind_fields | {"contract"})
+        self.assertEqual(
+            prompts[2]["experiment"]["contradictions"],
+            [
+                {
+                    "expected_equal": ["trial_0", "trial_1"],
+                    "different_results_from": ["program", "grader"],
+                }
+            ],
+        )
+        row = prompts[2]["experiment"]["trials"]["trial_1"]
+        self.assertEqual(row["program"], row["grader"])
+        self.assertEqual(row["program"], {"answer": 1})
+        self.assertEqual(row["simulation"], {"answer": 2})
+        self.assertEqual(prompts[3]["checks"]["case_0"]["expected"], 2)
+        self.assertNotIn("private", json.dumps(prompts))
+        self.assertNotIn("Fresh", json.dumps(prompts))
+
+    def test_diagnostics_do_not_reveal_protected_cases_or_publish_predictions(self):
+        self.experiment.side_effect = investigate
+        config = self.seed(GOOD)
+        self.client.complete.side_effect = [
+            experiment(probe(["private"], 42)),
+            plan("continue_program_rsi"),
+            experiment(probe(["x", "x"], 42)),
+            plan("continue_program_rsi"),
+        ]
+        with patch.object(evolution, "run_batch", return_value=self.batch()):
+            out = evolution.evolve(
+                config=config, output=self.root / "diag", mode="both", batches=2
+            )
+        self.assertEqual(out["versions"], [])
+        for i in (1, 3):
+            payload = json.loads(self.client.complete.call_args_list[i].args[0].prompt)
+            self.assertEqual(payload["experiment"], {})
+        self.assertFalse(list((self.root / "diag").rglob("observations.json")))
+
+    def test_predictions_cannot_override_a_locked_reference(self):
+        self.experiment.side_effect = investigate
+        config = self.seed(WEAK, MIXED)
+        self.client.complete.side_effect = [
+            experiment(probe(["i", "I"], 2)),
+            receipt({"source": REFERENCE}),
+            plan("add_tasks", "trial_0"),
+            receipt({"case_0": "accept"}),
+        ]
+        with patch.object(evolution, "run_batch", return_value=self.batch()):
+            result = evolution.evolve(
+                config=config,
+                output=self.root / "locked",
+                mode="tasks",
+                batches=1,
+                reviews=1,
+            )
+        self.assertIn("locked", result["decisions"][0]["feedback"])
+        self.assertFalse(result["versions"])
+
+    def test_no_paid_call_after_unresolved_simulation(self):
+        self.experiment.side_effect = investigate
+        config = self.seed(GOOD)
+        self.client.complete.side_effect = [
+            experiment(probe(["z"], 0)),
+            DispatchError("unresolved"),
+        ]
+        with (
+            patch.object(evolution, "run_batch") as run,
+            self.assertRaises(DispatchError),
+        ):
+            evolution.evolve(
+                config=config, output=self.root / "interrupted", mode="both", batches=1
+            )
+        run.assert_not_called()
+        self.assertEqual(self.client.complete.call_count, 2)
 
     def test_existing_grader_can_change_without_changing_a_single_input(self):
         ctx = self.context(GOOD, MIXED, "evaluator")
@@ -130,15 +251,102 @@ class EvolutionTests(unittest.TestCase):
             receipt({"source": REFERENCE}),
             receipt({"case_0": "accept"}),
             receipt({"source": REFERENCE}),
+            receipt({"case_0": "B"}),
         ]
         revision = ctx.verify(Proposal("repair_evaluator", "investigate", ()))
         self.assertTrue(revision.evaluator_changed)
+        self.assertEqual(revision.shared_errors, 0)
         self.assertEqual(revision.changed_answers, 2)
         self.assertEqual(inputs(ctx.suite), inputs(revision.suite))
         self.assertNotEqual(revision.suite.suite_id, ctx.suite.suite_id)
         for call in self.client.complete.call_args_list:
             self.assertNotIn("private", call.args[0].prompt)
             self.assertNotIn(GOOD, call.args[0].prompt)
+
+    def test_repair_by_case_id_requests_a_blind_recomputation(self):
+        ctx = self.context(WEAK, MIXED, "evaluator")
+        dev = checks.measure("image", WEAK, ctx.suite.development)
+        key = next(iter(dev))
+        self.client.complete.side_effect = [
+            plan("repair_evaluator", key),
+            receipt({"source": REFERENCE}),
+            receipt({"case_0": "accept"}),
+            receipt({"source": REFERENCE}),
+            receipt({"case_0": "B"}),
+        ]
+        draft = propose(
+            self.client,
+            "model",
+            self.root,
+            mode="evaluator",
+            goal=GOAL,
+            contract=ctx.contract,
+            source=WEAK,
+            development=dev,
+            history=[],
+        )
+        result = ctx.verify(draft)
+        self.assertEqual(result.shared_errors, 1)
+        self.assertEqual(inputs(result.suite), inputs(ctx.suite))
+        blind = json.loads(self.client.complete.call_args_list[1].args[0].prompt)
+        self.assertEqual(blind["unlabeled_inputs"], [dev[key]["input"]])
+        self.assertNotIn("expected", json.dumps(blind))
+
+    def test_empty_repair_audits_public_trials_without_assuming_the_prediction(self):
+        self.experiment.side_effect = investigate
+        config = self.seed(
+            WEAK, ADAPTER.replace("len(set(data))", "len({v.lower() for v in data})")
+        )
+        self.client.complete.side_effect = [
+            experiment(probe(["a", "A"], 42)),
+            receipt({"source": REFERENCE}),
+            plan("repair_evaluator"),
+            receipt({"case_0": "accept"}),
+            receipt({"source": REFERENCE}),
+            receipt({"case_0": '["Z","z"]'}),
+            receipt({"case_2": "B"}),
+        ]
+        with patch.object(evolution, "run_batch", return_value=self.batch()):
+            result = evolution.evolve(
+                config=config, output=self.root / "recheck", mode="both", batches=1
+            )
+        self.assertEqual(result["decisions"][0]["shared_errors"], 1)
+        last = json.loads(self.client.complete.call_args.args[0].prompt)
+        self.assertEqual(
+            last["cases"], {"case_2": {"input": ["a", "A"], "A": 1, "B": 2}}
+        )
+
+    def test_unrelated_relabeling_fails_blind_review_despite_two_matching_authors(self):
+        binding = MIXED.replace('["empty", [],', '["single", ["lone"],').replace(
+            '["private"]', '["private", "unseen"]'
+        )
+        ctx = self.context(GOOD, binding)
+        # Both authors correct the mixed spelling but accidentally miscount a single word.
+        shared = "def reference(data): return 3 if len(data) == 1 else len(set(data))"
+        self.client.complete.side_effect = [
+            receipt({"case_0": "accept"}),
+            receipt({"source": shared}),
+            receipt({"source": shared}),
+            receipt({"case_0": "B", "case_1": "A"}),
+        ]
+        with self.assertRaisesRegex(Rejected, "Blind comparison"):
+            ctx.verify(
+                Proposal("repair_evaluator", "check", (probe(["ONE", "one"], 2),))
+            )
+        prompt = json.loads(self.client.complete.call_args.args[0].prompt)
+        self.assertEqual(set(prompt["cases"]), {"case_0", "case_1"})
+        self.assertNotIn("private", json.dumps(prompt))
+
+    def test_repair_cannot_turn_into_a_task_training_on_a_disputed_grade(self):
+        ctx = self.context(WEAK)
+        self.client.complete.side_effect = [
+            receipt({"case_0": "accept"}),
+            receipt({"source": REFERENCE}),
+        ]
+        with self.assertRaisesRegex(Rejected, "active grader"):
+            ctx.verify(
+                Proposal("repair_evaluator", "check", (probe(["ONE", "one"], 2),))
+            )
 
     def test_grader_cannot_change_if_locked(self):
         ctx = self.context(GOOD, MIXED, "tasks")
@@ -365,12 +573,13 @@ class EvolutionTests(unittest.TestCase):
             receipt({"case_0": "accept"}),
             receipt({"source": FOLDED}),
             receipt({"source": REFERENCE}),
+            receipt({"case_0": "B"}),
         ]
         revision = ctx.verify(
             Proposal("repair_evaluator", "do not share", (), "unique words")
         )
         self.assertEqual(revision.changed_answers, 2)
-        last = json.loads(self.client.complete.call_args.args[0].prompt)
+        last = json.loads(self.client.complete.call_args_list[-2].args[0].prompt)
         self.assertEqual(
             set(last), {"goal", "contract", "highlighted_clause", "unlabeled_inputs"}
         )
@@ -378,14 +587,17 @@ class EvolutionTests(unittest.TestCase):
         self.assertEqual(last["highlighted_clause"], "unique words")
 
     def test_quote_must_be_in_the_original_goal(self):
-        self.client.complete.return_value = receipt(
-            {
-                "action": "repair_evaluator",
-                "requirement": "invent a new criterion",
-                "probes": "[]",
-                "reason": "Check these targets.",
-            }
-        )
+        self.client.complete.side_effect = [
+            receipt(
+                {
+                    "action": "repair_evaluator",
+                    "requirement": "invent a new criterion",
+                    "probes": "[]",
+                    "reason": "Check these targets.",
+                }
+            ),
+            receipt({"quote": "made up"}),
+        ]
         draft = propose(
             self.client,
             "model",
@@ -398,6 +610,36 @@ class EvolutionTests(unittest.TestCase):
             history=[],
         )
         self.assertEqual(draft.requirement, "")
+
+    def test_noncontiguous_citation_can_only_highlight_an_original_passage(self):
+        citation = "Count ... words"
+        self.client.complete.side_effect = [
+            receipt(
+                {
+                    "action": "repair_evaluator",
+                    "requirement": citation,
+                    "probes": "[]",
+                    "reason": "check",
+                }
+            ),
+            receipt({"quote": "unique words"}),
+        ]
+        draft = propose(
+            self.client,
+            "model",
+            self.root,
+            mode="both",
+            goal=GOAL,
+            contract="json",
+            source=GOOD,
+            development={},
+            history=[],
+        )
+        self.assertEqual(draft.requirement, "unique words")
+        self.assertEqual(
+            json.loads(self.client.complete.call_args.args[0].prompt),
+            {"goal": GOAL, "citation": citation},
+        )
 
     def test_different_environment_not_loaded_by_research(self):
         config = self.seed()

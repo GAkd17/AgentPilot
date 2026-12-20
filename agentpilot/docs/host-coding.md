@@ -194,19 +194,37 @@ program research. It can finish early after a batch when both splits pass.
 rejections. An accepted revision ends that review. If no revision qualifies, the
 last verified snapshot remains active. A rejected change can leave a real gap.
 
-The outer proposer reads the goal, public contract, incumbent source, development
-evidence and prior public feedback. New probes need independent review and an
-executable reference. A separate request creates distinct comparison inputs.
+The proposer first designs a small experiment from the goal, incumbent code,
+development inputs and public progress. It predicts results before seeing the
+answers. For example, two different inputs may have the same required output.
+The host runs the program and grader separately and flags disagreements with
+predicted equalities. These are hypotheses. A prediction can itself be wrong.
+If a prediction conflicts with the grader, a separate call can simulate the
+specification from the goal and unlabeled inputs without seeing either solution,
+their answers or the generated interface description.
+
+The proposer then reviews those observations, the public contract, the actual
+development answers and prior feedback. It chooses which failures need independent
+corroboration, how many cases to propose, and whether to change the suite. It can
+request a fresh computation for particular development cases or for the public
+suite and experiments together. Unscored trials never go to the program worker.
+New probes need independent review and an executable reference. A separate request
+creates comparison inputs distinct from the public trials and development set.
 A probe can expose a bug in the current program even when it already fails other tasks.
 Otherwise a disposable weaker implementation must demonstrate a missed regression
 on both splits via [evaluation calibration](environment-adapters.md#calibrating-an-open-ended-evaluation).
 Corrections require a demonstrated discrepancy and agreement from two fresh
 implementations. If they disagree on public examples, one more blind implementation
 can adjudicate. Each sees the original goal, an optional verbatim clause and
-unlabeled public examples. A disagreement on private cases rejects the draft.
+unlabeled public examples. If the proposer paraphrases a clause during a repair,
+another call may locate the relevant passage. Only a direct substring of the
+original goal can be highlighted. A disagreement on private cases rejects the draft.
+For changes to public answers, a reviewer compares the old and proposed outputs
+without knowing which is which. The review includes incidental changes to older
+cases. An ambiguous or contrary verdict rejects the revision.
 Checks run in the same isolated Docker environment. The worker
 never receives the grader, control implementations or private comparison rows.
-Different model calls can still share a mistake.
+Different model calls can still share a mistake or reject a valid correction.
 
 Each accepted change creates a new evaluation version, private Git seed, run and
 policy store. The controller remeasures the initial program and admitted candidates
@@ -217,12 +235,18 @@ comparison, use a separate, previously unseen set of independently checked cases
 
 **Cost and evidence.** These commands make paid OpenRouter requests. The optional
 `--outer-model` on `project evolve` selects the model for evaluation research only.
-Each proposal can involve several calls for new code, checks and controls. Batch
-limits are not dollar caps. The original prepared directory stays unchanged.
+Each review may involve paid calls for experiments, simulation, decisions, new code,
+checks and controls. Batch limits are not dollar caps. The original prepared
+directory stays unchanged.
 Keep the output private. Inspect `evolution.json` for decisions, score changes,
 admissions and the selected digest, `best.py` for the selected source,
 `review-*/` for receipts and `v*/project/` for each version's evaluation and
 runtime records. With the combined command these are under `evolution/`.
+When present, `review-*/observations.json` records predictions, actual outputs,
+suspected contradictions and simulations. An accepted decision's `shared_errors`
+counts public corrections where the program produced the old grader's wrong answer
+under the revised specification. It measures agreement on corrected examples.
+Only independent retesting of the selected program establishes whether it improved.
 The status `budget_exhausted` means the batch limit was reached. Verify actual
 paired measurements and skipped actions separately. Each inner batch supports
 the normal core resume command using its own config and batch ID. Automatic

@@ -65,6 +65,12 @@ both from an open goal. Keep an authoritative benchmark fixed with its ordinary
 runner. The `auto` default locks supplied adapter files. The evaluation proposer
 can revise the evaluation between program batches within the selected scope.
 The review budget counts decisions, each of which can use multiple model calls.
+The proposer can predict and run public trials, then compare the program, grader
+and a blind simulation. Inspect `review-*/observations.json` when available.
+Treat predicted relationships as hypotheses. Check the original goal before
+trusting a correction, especially when both implementations originally agreed.
+An accepted decision's `shared_errors` counts such public corrections. A program
+may still need new evidence before a fix is admitted.
 Check `evolution.json`, `best.py` and each version's measured actions. Separate
 task additions and corrected grading from gains on the same independently
 verified cases. Flag unresolved discrepancies. See the
