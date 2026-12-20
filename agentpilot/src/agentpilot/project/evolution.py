@@ -12,11 +12,11 @@ from agentpilot.domain.common import canonical_json, require_text
 from agentpilot.evaluation.open_ended import Suite
 
 from .calibration import Calibration, Rejected
-from .checks import measure
+from .checks import answers, measure
 from .environment import load_snapshot
-from .models import DispatchError, provider, save
+from .models import DispatchError, InvalidResponse, ask, provider, save
 from .prepare import digest, prepare
-from .proposals import investigate, propose
+from .proposals import PROMOTION, investigate, propose, reconcile
 from .repository import Repository
 
 MODES = ("auto", "fixed", "tasks", "evaluator", "both")
@@ -115,6 +115,66 @@ def _select(archive, scores, incumbent):
     )
 
 
+@dataclass
+class SelectionReview:
+    """Guard the published program without changing admission or the archive."""
+
+    client: object
+    model: str
+    root: Path
+    trust: str = "hold"
+
+    def select(self, archive, scores, incumbent, image, suite, record):
+        ranked = _select(archive, scores, incumbent)
+        if self.client is None:
+            return ranked
+        record["trust"] = self.trust
+        if ranked == incumbent:
+            return incumbent
+        decision = {"ranked": ranked, "outcome": "held"}
+        record["selection"] = decision
+        if self.trust == "hold":
+            decision["reason"] = "The current ranking has not been cleared for use."
+            return incumbent
+
+        # Compare observable changes without telling the reviewer the winner of
+        # the ranking, labels, scores, program identities or any private input.
+        keys = sorted((incumbent, ranked))
+        inputs = [json.loads(c.specification)["input"] for c in suite.development]
+        left, right = [answers(image, archive[k], "solve", inputs) for k in keys]
+        differences = [
+            {"input": x, "A": a, "B": b}
+            for x, a, b in zip(inputs, left, right, strict=True)
+            if canonical_json(a) != canonical_json(b)
+        ]
+        if not differences:
+            decision["outcome"] = "unchanged_public_behavior"
+            return ranked
+
+        # The same comparison cannot be retried for a more favorable verdict.
+        evidence = {"goal": suite.goal, "differences": differences}
+        decision["receipt"] = f"selection-{digest(canonical_json(evidence))}.json"
+        try:
+            reply, _ = ask(
+                self.client,
+                self.model,
+                self.root / decision["receipt"],
+                PROMOTION,
+                evidence,
+                ("winner", "reason"),
+            )
+        except InvalidResponse:
+            decision["reason"] = "No valid independent selection review."
+            return incumbent
+        decision["reason"] = reply["reason"].strip()
+        if decision["reason"] and reply["winner"].strip().upper() == (
+            "A" if keys[0] == ranked else "B"
+        ):
+            decision["outcome"] = "supported"
+            return ranked
+        return incumbent
+
+
 def _review(project, source, client, model, mode, folder, history, can_finish, exposed):
     snap = project.snapshot
     dev = measure(snap["image"], source, project.suite.development)
@@ -134,14 +194,19 @@ def _review(project, source, client, model, mode, folder, history, can_finish, e
     )
     try:
         experiment = investigate(client, model, folder, project, source, dev, history)
+        context.simulate(experiment)
+        reconcile(client, model, folder, project, source, dev, experiment)
+        if experiment.get("follow_up"):
+            context.simulate(experiment)
         trials = experiment.get("trials", {})
         exposed.update(
             canonical_json(row["prediction"]["input"]) for row in trials.values()
         )
         decision["trials"] = len(trials)
-        if trials:
+        if "hypothesis" in experiment:
             decision["hypothesis"] = experiment["hypothesis"]
-            context.simulate(experiment)
+        if experiment:
+            decision["follow_up"] = len(experiment.get("follow_up", []))
             save(folder / "observations.json", experiment)
         proposal = propose(
             client,
@@ -158,12 +223,15 @@ def _review(project, source, client, model, mode, folder, history, can_finish, e
         exposed.update(canonical_json(p["input"]) for p in proposal.probes)
         decision.update(
             action=proposal.action,
+            trust=proposal.trust,
             reason=proposal.reason,
             requirement=proposal.requirement,
         )
         if proposal.action == "continue_program_rsi":
             return decision | {"status": "continue"}, None
         if proposal.action == "finish":
+            if proposal.trust != "use":
+                raise Rejected("Resolve the disputed grading before finishing.")
             if can_finish and all(row["passed"] for row in dev.values()):
                 return decision | {"status": "finish"}, None
             raise Rejected(
@@ -288,6 +356,7 @@ def evolve(
     }
     history = []
     exposed = set()
+    selection = SelectionReview(client, model, root)
 
     def checkpoint(status):
         report.update(
@@ -323,6 +392,12 @@ def evolve(
                     can_finish,
                     exposed,
                 )
+                # An unusable decision cannot release a held program. A verified
+                # replacement changes the grading basis. Public changes must
+                # still be justified independently before they can be published.
+                selection.trust = decision.get("trust", "hold")
+                if revision and revision.evaluator_changed:
+                    selection.trust = "use"
                 save(folder / "decision.json", decision)
                 report["decisions"].append({"review": folder.name, **decision})
                 history.append(
@@ -330,6 +405,8 @@ def evolve(
                         k: decision[k]
                         for k in (
                             "action",
+                            "trust",
+                            "evaluator_changed",
                             "hypothesis",
                             "reason",
                             "status",
@@ -348,29 +425,33 @@ def evolve(
                         key: _score(image, revision.suite, code)
                         for key, code in archive.items()
                     }
-                    best = _select(archive, rescored, best)
                     name = f"v{len(report['versions']) + 1}"
+                    version = {"version": name, "scores": dict(rescored)}
+                    best = selection.select(
+                        archive, rescored, best, image, revision.suite, version
+                    )
                     project = project.fork(
                         root / name, archive[best], revision.binding, revision.suite
                     )
                     scores = rescored
-                    report["versions"].append(
-                        {
-                            "version": name,
-                            "run_id": project.run_id,
-                            "suite": project.suite.suite_id,
-                            "scores": dict(scores),
-                            "selected": best,
-                        }
+                    version.update(
+                        run_id=project.run_id,
+                        suite=project.suite.suite_id,
+                        selected=best,
                     )
+                    report["versions"].append(version)
                 checkpoint("running")
                 if decision["status"] != "rejected":
                     break
         record, visible = _execute(project, batch_id, rounds, archive, scores)
-        best = _select(archive, scores, best)
+        best = selection.select(archive, scores, best, image, project.suite, record)
         record.update(selected=best, scores=dict(scores))
         report["batches"].append(record)
-        history.append({"batch": batch_id, "attempts": visible})
+        progress = {"batch": batch_id, "attempts": visible}
+        # Only surface the public rationale, never internal ranking data.
+        if "selection" in record and record["selection"]["outcome"] == "held":
+            progress["selection_concern"] = record["selection"]["reason"]
+        history.append(progress)
         checkpoint("running")
         if record["status"] != "policy_updated":
             checkpoint(record["status"])

@@ -89,6 +89,7 @@ class Calibration:
     mode: str
     exposed: set[str] = field(default_factory=set)
     simulation: str | None = field(default=None, init=False)
+    simulation_failed: bool = field(default=False, init=False)
 
     @property
     def public(self):
@@ -127,8 +128,12 @@ class Calibration:
             return source
 
         # The generated interface summary may itself prescribe the faulty
-        # algorithm. Give one independent author only the original request.
-        spec = {"goal": self.suite.goal} if role == "simulation" else self.public
+        # algorithm. Keep independent checks grounded in the original request.
+        spec = (
+            {"goal": self.suite.goal}
+            if role in {"simulation", "confirmation", "audit"}
+            else self.public
+        )
         _, source = author(
             self.client,
             self.model,
@@ -147,21 +152,34 @@ class Calibration:
 
     def simulate(self, experiment):
         """Obtain a blind implementation before interpreting suspicious agreement."""
-        trials = experiment.get("trials", {})
-        if not any(
-            not matches(t["grader"], t["prediction"]["expected"])
-            for t in trials.values()
+        trials = {
+            k: t
+            for k, t in experiment.get("trials", {}).items()
+            if "simulation" not in t
+        }
+        if (
+            self.simulation_failed
+            or not trials
+            or (
+                not self.simulation
+                and not any(
+                    not matches(t["grader"], t["prediction"]["expected"])
+                    or canonical_json(t["program"]) != canonical_json(t["grader"])
+                    for t in trials.values()
+                )
+            )
         ):
             return
         examples = [row["prediction"]["input"] for row in trials.values()]
         try:
-            source = self.witness(
-                "simulation", SIMULATE, experiment["requirement"], examples
+            source = self.simulation or self.witness(
+                "simulation", SIMULATE, experiment.get("requirement", ""), examples
             )
             results = answers(self.image, source, "reference", examples)
         except DispatchError:
             raise
         except (ValueError, SyntaxError, TypeError) as exc:
+            self.simulation_failed = True
             save(self.folder / "simulation-error.json", {"type": type(exc).__name__})
             return
         self.simulation = source
@@ -209,7 +227,7 @@ class Calibration:
         def sources():
             if self.simulation:
                 yield self.simulation
-            yield self.witness("witness", WITNESS, proposal.requirement, examples)
+            yield self.witness("audit", WITNESS, proposal.requirement, examples)
 
         for source in sources():
             rows = answers(self.image, source, "reference", examples)
@@ -242,9 +260,11 @@ class Calibration:
         if not cases:
             return 0
         review = self.request(
-            "corrections", CORRECTIONS, {"cases": cases}, tuple(cases)
+            "corrections", CORRECTIONS, {"cases": cases}, ("basis", *cases)
         )
-        if any(review[k].strip().upper() != winner for k, winner in winners.items()):
+        if not review["basis"].strip() or any(
+            review[k].strip().upper() != winner for k, winner in winners.items()
+        ):
             raise Rejected("Blind comparison did not support every public correction.")
         results = answers(
             self.image, self.program, "solve", [c["input"] for c in cases.values()]

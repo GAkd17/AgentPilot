@@ -189,7 +189,8 @@ agentpilot project evolve --config runs/new-task/runtime.toml --output runs/rese
 actions against one snapshot and updates policy at the batch boundary. Before
 each batch the outer proposer may diagnose a coverage gap, request an independent
 check of the grader, challenge the suite with a plausible regression, or continue
-program research. It can finish early after a batch when both splits pass.
+program research. It can finish early after a batch when both splits pass and
+the proposer considers the active scoring targets credible.
 `--reviews` (default 2) limits proposals at each boundary, including retries after
 rejections. An accepted revision ends that review. If no revision qualifies, the
 last verified snapshot remains active. A rejected change can leave a real gap.
@@ -203,11 +204,18 @@ If a prediction conflicts with the grader, a separate call can simulate the
 specification from the goal and unlabeled inputs without seeing either solution,
 their answers or the generated interface description.
 
-The proposer then reviews those observations, the public contract, the actual
-development answers and prior feedback. It chooses which failures need independent
-corroboration, how many cases to propose, and whether to change the suite. It can
-request a fresh computation for particular development cases or for the public
-suite and experiments together. Unscored trials never go to the program worker.
+When the public evidence conflicts, a separate call receives the original goal
+and the distinct answers for each disputed input without their origins. It can
+propose smaller follow-up trials to distinguish competing explanations. The
+host runs these trials under the same isolation and checks the new observations
+against the simulation when available.
+
+The proposer reviews the results, the public contract, the actual development
+answers and prior feedback. It chooses the number and scope of probes. For a
+repair it can select development and trial IDs to recompute, even if its earlier
+prediction was wrong. An empty repair list requests a fresh computation over
+the public suite and trials together. Only verified cases enter the suite.
+Unscored trials never go to the program worker.
 New probes need independent review and an executable reference. A separate request
 creates comparison inputs distinct from the public trials and development set.
 A probe can expose a bug in the current program even when it already fails other tasks.
@@ -229,21 +237,36 @@ Different model calls can still share a mistake or reject a valid correction.
 Each accepted change creates a new evaluation version, private Git seed, run and
 policy store. The controller remeasures the initial program and admitted candidates
 on the new suite before selecting a seed. Within a version the same run continues.
-Selection ranks by comparison passes, then development passes, retaining the incumbent
-on ties. A suite change earns no program improvement credit. For a fair end-to-end
-comparison, use a separate, previously unseen set of independently checked cases.
+Selection ranks by comparison passes, then development passes, retaining the
+incumbent on ties. A suite change earns no program improvement credit.
+
+In open modes the proposer separately judges whether to use the current ranking.
+A `hold` keeps the incumbent in `best.py` while the inner loop continues to run
+and to record admissions. Admitted alternatives stay available. A later `use`
+decision or a verified grader replacement allows selection to reconsider them.
+A missing or invalid decision cannot release a hold. When a higher-ranked program
+changes public development behavior, another call compares the two anonymous
+outputs against the original goal. It sees only differing public results. The
+incumbent stays if the review is inconclusive or favors it. Repeating identical
+evidence reuses the verdict. With identical public behavior a trusted ranking
+can select on private comparisons alone. Fixed mode uses the ordinary ranking
+throughout. To assess gains and missed opportunities, independently retest the
+selected and held programs on previously unseen inputs.
 
 **Cost and evidence.** These commands make paid OpenRouter requests. The optional
 `--outer-model` on `project evolve` selects the model for evaluation research only.
-Each review may involve paid calls for experiments, simulation, decisions, new code,
-checks and controls. Batch limits are not dollar caps. The original prepared
+Each review may involve paid calls for experiments, simulation, conflict resolution,
+decisions, new code, checks and controls. A proposed program replacement can incur
+an additional paid comparison. Batch limits are not dollar caps. The original prepared
 directory stays unchanged.
 Keep the output private. Inspect `evolution.json` for decisions, score changes,
 admissions and the selected digest, `best.py` for the selected source,
 `review-*/` for receipts and `v*/project/` for each version's evaluation and
 runtime records. With the combined command these are under `evolution/`.
 When present, `review-*/observations.json` records predictions, actual outputs,
-suspected contradictions and simulations. An accepted decision's `shared_errors`
+suspected contradictions, simulations and follow-up evidence. Inspect `trust`
+and, when present, `selection` on each version and batch for the ranked program,
+outcome, reason and any `selection-*.json` receipt. An accepted decision's `shared_errors`
 counts public corrections where the program produced the old grader's wrong answer
 under the revised specification. It measures agreement on corrected examples.
 Only independent retesting of the selected program establishes whether it improved.

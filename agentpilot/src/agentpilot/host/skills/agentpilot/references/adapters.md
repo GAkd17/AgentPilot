@@ -66,7 +66,12 @@ runner. The `auto` default locks supplied adapter files. The evaluation proposer
 can revise the evaluation between program batches within the selected scope.
 The review budget counts decisions, each of which can use multiple model calls.
 The proposer can predict and run public trials, then compare the program, grader
-and a blind simulation. Inspect `review-*/observations.json` when available.
+and a blind simulation. It can also design smaller follow-up experiments.
+Read `review-*/observations.json` and the `trust` decisions in `evolution.json`.
+A hold preserves the selected program while research continues. Check the
+`selection` evidence for a higher-ranked candidate that was held back. A blind
+comparison of changed public outputs can also retain the incumbent. Verify
+both programs on independent inputs when the evidence is disputed.
 Treat predicted relationships as hypotheses. Check the original goal before
 trusting a correction, especially when both implementations originally agreed.
 An accepted decision's `shared_errors` counts such public corrections. A program
