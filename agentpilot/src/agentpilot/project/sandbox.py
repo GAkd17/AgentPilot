@@ -12,6 +12,10 @@ from agentpilot.domain.common import canonical_json
 IMAGE = "python:3.12-slim-bookworm"
 _MAX_OUTPUT = 1024 * 1024
 
+
+class ExecutionFailure(ValueError):
+    """A source failed in the sandbox, independently of the Docker service."""
+
 # Never pass the reference, other split, Docker socket or a checkout to a solver.
 # De-serialize inputs again per invocation to isolate mutable values.
 _BOOTSTRAP = """
@@ -105,11 +109,17 @@ def invoke(image: str, source: str, mode: str, inputs=()):
                 timeout=20,
                 check=False,
             )
-            raise ValueError(f"{mode} timed out") from None
+            raise ExecutionFailure(f"{mode} timed out") from None
         if process.returncode:
             err.seek(max(0, err.tell() - 800))
-            raise ValueError(f"{mode} container failed: {err.read().decode(errors='replace')}")
+            message = f"{mode} container failed: {err.read().decode(errors='replace')}"
+            if process.returncode in (125, 126, 127) or process.returncode < 0:
+                raise ValueError(message)
+            raise ExecutionFailure(message)
         if out.tell() > _MAX_OUTPUT:
-            raise ValueError(f"{mode} output exceeds 1 MiB")
+            raise ExecutionFailure(f"{mode} output exceeds 1 MiB")
         out.seek(0)
-        return json.load(out)
+        try:
+            return json.load(out)
+        except (UnicodeError, json.JSONDecodeError) as exc:
+            raise ExecutionFailure(f"invalid {mode} container response") from exc

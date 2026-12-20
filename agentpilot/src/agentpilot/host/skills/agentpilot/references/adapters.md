@@ -65,10 +65,12 @@ both from an open goal. Keep an authoritative benchmark fixed with its ordinary
 runner. The `auto` default locks supplied adapter files. The evaluation proposer
 can revise the evaluation between program batches within the selected scope.
 The review budget counts decisions, each of which can use multiple model calls.
-The proposer can predict and run public trials, then compare the program, grader
-and a blind simulation. It can request one measured edit from the last batch
-by name for the same trials and follow-ups. Inspect the local `compared_program`
-digest and the public `alternative` observations. A verified extension can
+The proposer predicts public trial outcomes and returns structured requests.
+The host runs them and can check conflicting predictions with a blind simulation.
+The proposer sees diffs and public cases gained or lost. It can request one
+measured edit from the last batch by name for the same trials and follow-ups.
+Inspect the local `compared_program` digest and the public `alternative`
+observations. A verified extension can
 retest an earlier positive but inconclusive gain under the original admission
 rule. Check the version's `reassessment` separately from the original action.
 Read `review-*/observations.json` and the `trust` decisions in `evolution.json`.
@@ -76,8 +78,11 @@ A global hold preserves the selected program while research continues. For a
 localized hold, selection requires a lead outside the disputed pairs as well
 as an independent review of the public differences. Check the
 `selection` evidence for a higher-ranked candidate that was held back. A blind
-comparison of changed public outputs can also retain the incumbent. Verify
-both programs on independent inputs when the evidence is disputed.
+comparison of changed public outputs can also retain the incumbent. If a
+trusted ranking conflicts with this review, inspect `selection.corroboration`.
+It can support a replacement only after independent execution reproduces
+all public changes and another blind reviewer cites a verified example.
+Verify both programs on independent inputs when the evidence is disputed.
 Treat predicted relationships as hypotheses. Check the original goal before
 trusting a correction, especially when both implementations originally agreed.
 An accepted decision's `shared_errors` counts such public corrections. A program

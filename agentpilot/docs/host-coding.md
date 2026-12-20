@@ -120,9 +120,14 @@ agentpilot project prepare \
   supplied program to OpenRouter. A missing program is generated from the goal and
   public contract. Before a generated adapter defines the interface for later
   calls, a separate reviewer sees only the original goal. It identifies explicit
-  top-level JSON types and quotes the relevant passages. The host compares
-  those types with the observed development inputs and outputs and requests a
-  new draft on a conflict. Unspecified types remain open. A separate request solves two short
+  top-level JSON types and quotes the relevant passages. If a type lacks a
+  verifiable quote, one more call reads the goal alone to resolve it. Unspecified
+  types remain open. The reviewer also writes a Python check of input
+  preconditions. The host runs it locally on development and comparison inputs
+  and checks the observed input and output types. A violation must cite the
+  original goal. A development conflict prompts a new draft without the faulty
+  example. For bad comparison inputs the host requests replacements for just
+  those inputs and keeps valid pairs. A separate request solves two short
   development inputs without the reference answers. If the controls disagree,
   a separate implementation computes both before proceeding. A reviewer checks development
   results against the goal. When the reviewer disputes an answer, a second
@@ -130,9 +135,10 @@ agentpilot project prepare \
   Unresolved disagreements stop the handoff. Comparison inputs are then generated
   separately and withheld from the initial program and worker. Check the contract
   and coverage yourself. Different calls to one model can share blind spots.
-* Generation from a goal can make up to 21 preparation calls. Adapter, control,
+* Generation from a goal can make up to 22 preparation calls. Adapter, control,
   comparison, program and up to two independent reference generators each allow
-  three attempts. All adapter drafts share one interface review. Development
+  three attempts. All adapter drafts share the interface review and optional
+  type clarification. Development
   review allows two calls. Supplied files skip their generation
   steps. The runner has its own calls and receipts.
 * Omit `--execute --rounds 1` to stop at the smoke-tested handoff. When authorized,
@@ -190,6 +196,10 @@ agentpilot project evolve --config runs/new-task/runtime.toml --output runs/rese
 | `evaluator` | Program and verified reference corrections. Keep the exact task inputs. |
 | `both` | Program, paired extensions and verified corrections. Use for host-authored evaluations when both are open. |
 
+Version copies preserve the original evaluation's provenance. Reusing a version's
+config with `auto` follows the same default as the initial snapshot. Pass an
+explicit mode again to keep an earlier override.
+
 `--batches` limits how many ordinary Memory batches run. Each plans `--rounds`
 actions against one snapshot and updates policy at the batch boundary. Before
 each batch the outer proposer may diagnose a coverage gap, request an independent
@@ -199,6 +209,10 @@ the proposer considers the active scoring targets credible.
 `--reviews` (default 2) limits proposals at each boundary, including retries after
 rejections. An accepted revision ends that review. If no revision qualifies, the
 last verified snapshot remains active. A rejected change can leave a real gap.
+
+The outer proposer uses English instructions and structured responses. It has
+no shell or provider-native tools. The host executes requests at specific points
+in the review and validates the results before changing a suite or a program.
 
 The proposer first designs a small experiment from the goal, incumbent code,
 development inputs and public progress. It predicts results before seeing the
@@ -211,14 +225,13 @@ their answers or the generated interface description.
 
 When the last batch measured alternative programs, the experiment can also
 request `compare` with one local candidate name, or return `none`. The host
-provides source changes relative to the current program, including edits that
-did not enter the archive. It withholds private results and admission decisions.
+provides `candidate_changes` with the source diff and IDs of public cases gained
+or lost relative to the current program. This includes edits that did not enter
+the archive. It withholds private results and admission decisions.
 Only the named, measured implementation can be run on the same public trials
 and follow-ups. The response cannot specify a path or executable. Trial results
 are diagnostic. A public tie can motivate a new distinguishing test, and a
 narrow improvement can motivate a test of whether the change generalizes.
-These operations use structured model responses. The host controls the call
-sequence, isolation, verification and budget.
 
 When the public evidence conflicts, a separate call receives the original goal
 and the distinct answers for each disputed input without their origins. It can
@@ -230,13 +243,22 @@ The proposer reviews the results, the public contract, the actual development
 answers and prior feedback. It chooses the number and scope of probes. For a
 repair it can select development and trial IDs to recompute, even if its earlier
 prediction was wrong. An empty repair list requests a fresh computation over
-the public suite and trials together. Only verified cases enter the suite.
+the public suite and trials together. If an otherwise valid proposal misstates
+the probe format or IDs, the host can request a single restatement using only
+eligible public IDs for the same action. Only verified cases enter the suite.
 Unscored trials never go to the program worker.
 New probes need independent review and an executable reference. A separate request
 creates comparison inputs distinct from the public trials and development set.
 A probe can expose a bug in the current program even when it already fails other tasks.
 Otherwise a disposable weaker implementation must demonstrate a missed regression
 on both splits via [evaluation calibration](environment-adapters.md#calibrating-an-open-ended-evaluation).
+Before publishing an extension, a separate reviewer gets the original goal and
+the proposed public inputs without labels. It derives input preconditions and
+an executable check. The host tests both halves of every new pair in Docker.
+An interface conflict, a cited violation or a failed check rejects the extension.
+The proposer gets no private input or per-pair verdict. A model can still miss
+semantic constraints, especially those that depend on the surrounding context.
+
 Corrections require a demonstrated discrepancy and agreement from two fresh
 implementations. If they disagree on public examples, one more blind implementation
 can adjudicate. Each sees the original goal, an optional verbatim clause and
@@ -253,6 +275,10 @@ Different model calls can still share a mistake or reject a valid correction.
 Each accepted change creates a new evaluation version, private Git seed, run and
 policy store. The controller remeasures the initial program and admitted candidates
 on the new suite before selecting a seed. Within a version the same run continues.
+If a program fails to execute while the host remeasures a revision, the
+previous suite and archive remain active. During a batch, an execution failure
+of the candidate alone is recorded as a rejected attempt with its cost. A
+failed parent measurement or Docker launch error still surfaces to the host.
 Selection ranks by comparison passes, then development passes, retaining the
 incumbent on ties. A suite change earns no program improvement credit.
 
@@ -274,14 +300,22 @@ candidate must lead both on the full suite and after excluding each disputed
 pair from the ranking. There must also be an observable change outside the
 disputed cases and blind support for an independent improvement. This extra
 check never changes the suite or its weights. Admitted alternatives stay
-available. A later `use`
-decision or a verified grader replacement allows selection to reconsider them.
+available. A later `use` decision or a verified grader replacement allows
+selection to reconsider them.
 A localized concern persists across a repair for any named targets left unchanged.
 A missing or invalid decision cannot release a hold. When a higher-ranked program
 changes public development behavior, another call compares the two anonymous
-outputs against the original goal. It sees only differing public results. The
-incumbent stays if the review is inconclusive or favors it. Repeating identical
-evidence reuses the verdict. With identical public behavior a trusted ranking
+outputs against the original goal. It sees only differing public results.
+
+If that review favors the incumbent or requests a hold while the proposer
+trusts the ranking, the host can investigate the conflict once. An independent
+implementation sees only the goal and the unlabeled public inputs where the
+programs differ. It must pass the controls and reproduce the higher-ranked
+program's output on **every** difference. Only then can another anonymous
+reviewer support the change by citing a specific verified example. Inspect
+`selection.corroboration` and the original verdict. Any missing support keeps
+the incumbent. This path cannot override a proposer hold or admit an edit.
+Repeated evidence reuses the same receipts. With identical public behavior a trusted ranking
 can select on private comparisons alone. Fixed mode uses the ordinary ranking
 throughout. To assess gains and missed opportunities, independently retest the
 selected and held programs on previously unseen inputs.
@@ -289,8 +323,11 @@ selected and held programs on previously unseen inputs.
 **Cost and evidence.** These commands make paid OpenRouter requests. The optional
 `--outer-model` on `project evolve` selects the model for evaluation research only.
 Each review may involve paid calls for experiments, simulation, conflict resolution,
-decisions, new code, checks and controls. A proposed program replacement can incur
-an additional paid comparison. Batch limits are not dollar caps. The original prepared
+decisions, new code, checks and controls. Allow for a probe restatement when
+needed and a separate interface review with optional type clarification on
+an otherwise qualified extension. A proposed program replacement can incur
+one paid comparison and up to two additional calls to resolve a conflict.
+Batch limits are not dollar caps. The original prepared
 directory stays unchanged.
 Keep the output private. Inspect `evolution.json` for decisions, score changes,
 admissions and the selected digest, `best.py` for the selected source,

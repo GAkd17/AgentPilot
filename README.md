@@ -195,7 +195,9 @@ In your project, choose your agent's entry below, then describe your task:
 
 Example task: `Help me improve this project's performance and make it run faster.`
 
-The agent prepares missing programs, tasks and evaluations. It reuses an existing adapter or writes and tests one, then starts RSI when the environment and budget are ready. [Task and eval setup](agentpilot/docs/host-coding.md#datasets-and-evaluation).
+The agent [prepares missing programs, tasks and evaluations](agentpilot/docs/host-coding.md#datasets-and-evaluation). It reuses an existing adapter or writes and tests one, then starts RSI when the environment and budget are ready.
+
+For deterministic Python tasks with JSON inputs and outputs, an optional [evaluation loop](agentpilot/docs/host-coding.md#improving-an-open-ended-evaluation) can add test cases and verify grader corrections between program batches. Supplied benchmarks such as RSI Arena keep their own evaluation.
 
 [Integrate other agents](agentpilot/docs/host-coding.md#supported-hosts).
 

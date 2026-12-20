@@ -11,7 +11,7 @@ from pprint import pformat
 from agentpilot.domain.common import canonical_json
 from agentpilot.evaluation.open_ended import Suite, calibrate_evaluation
 
-from .author import author, comparison_request
+from .author import NATIVE_VALUES, author, comparison_request
 from .checks import answers, check_controls, check_inputs, design, matches, measure
 from .models import DispatchError, ask, save
 from .proposals import (
@@ -139,7 +139,7 @@ class Calibration:
             self.model,
             self.folder,
             role,
-            prompt,
+            prompt + "\n" + NATIVE_VALUES,
             {
                 **spec,
                 "highlighted_clause": requirement,
@@ -288,7 +288,21 @@ class Calibration:
         if not probes and proposal.action == "repair_evaluator":
             independent, probes = self.audit_targets(proposal)
         drafts = {f"case_{i}": probe for i, probe in enumerate(probes)}
-        review = self.request("review", REVIEW, {"checks": drafts}, tuple(drafts))
+        review = self.request(
+            "review",
+            REVIEW,
+            {
+                "checks": drafts,
+                "coverage": [
+                    {
+                        "dimension": c.dimension,
+                        "input": json.loads(c.specification)["input"],
+                    }
+                    for c in self.suite.development
+                ],
+            },
+            tuple(drafts),
+        )
         probes = [
             probe
             for key, probe in drafts.items()

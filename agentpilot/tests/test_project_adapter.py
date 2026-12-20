@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 from agentpilot.app.runtime_config import load_app_config
 from agentpilot.project import author, checks
 from agentpilot.project.environment import load_snapshot
+from agentpilot.project.evolution import Project, resolve_mode
 from agentpilot.project.models import DispatchError, InvalidResponse, ask
 from agentpilot.project.prepare import prepare
 from agentpilot.project.repository import ENTRY
@@ -20,7 +21,14 @@ from agentpilot.providers import AccountingStatus, ProviderReceipt
 PROGRAM = "def solve(data):\n    return len(data)\n"
 GOAL = "Count unique words in a list"
 CONTRACT = "Input string array, output integer."
-COMPATIBLE = {"input_type": "array", "input_quote": "a list", "output_type": "any", "output_quote": ""}
+COMPATIBLE = {
+    "preconditions": "",
+    "input_check": "",
+    "input_type": "array",
+    "input_quote": "a list",
+    "output_type": "any",
+    "output_quote": "",
+}
 BASE = """
 def reference(data):
     return len(set(data))
@@ -278,6 +286,9 @@ class ProjectTests(unittest.TestCase):
         report = prepare(**args, generate_missing=True)
         self.assertEqual(report["development_passed"], 1)
         self.assertEqual((args["output"] / "program" / ENTRY).read_text(), PROGRAM)
+        prepared = Project.read(report["config"])
+        version = prepared.fork(self.root / "version", PROGRAM, prepared.binding, prepared.suite)
+        self.assertEqual(resolve_mode("auto", version.snapshot), "both")
 
     def test_wrong_interface_is_repaired_before_authoring_controls(self):
         args = self.inputs()
@@ -288,7 +299,10 @@ class ProjectTests(unittest.TestCase):
         client = self.client.return_value
         client.complete.side_effect = [
             receipt({"source": wrapped, "contract": "Object with items", "blocked": "none"}),
-            receipt({**COMPATIBLE, "input_quote": "an array of strings"}),
+            receipt({
+                **COMPATIBLE, "input_quote": "an array of strings",
+                "input_check": "def violation(x): return None if isinstance(x,list) else 'an array of strings'",
+            }),
             receipt({"source": BASE, "contract": CONTRACT, "blocked": "none"}),
             receipt({"correct_0": "1", "wrong_0": "2", "correct_1": "0", "wrong_1": "1"}),
             receipt({"case": "none", "issue": "", "expected": ""}),
@@ -298,20 +312,57 @@ class ProjectTests(unittest.TestCase):
         prompts = [json.loads(c.args[0].prompt) for c in client.complete.call_args_list]
         self.assertEqual(prompts[1], {"goal": args["goal"]})
         self.assertIn("observed object", prompts[2]["preparation_error"])
+        self.assertNotIn("previous_source", prompts[2])
         self.assertIn("inputs", prompts[3])
         self.assertEqual(report["contract"], CONTRACT)
 
     def test_interface_review_ignores_unquoted_assumptions_and_checks_actual_output(self):
         client = Mock()
-        client.complete.return_value = receipt({
-            "input_type": "object", "input_quote": "assumed wrapper",
-            "output_type": "boolean", "output_quote": "boolean result",
-        })
+        client.complete.side_effect = [
+            receipt({
+                **COMPATIBLE, "input_type": "object", "input_quote": "assumed wrapper",
+                "output_type": "boolean", "output_quote": "boolean result",
+            }),
+            receipt({
+                "input_type": "any", "input_quote": "",
+                "output_type": "any", "output_quote": "",
+            }),
+        ]
         args = (client, "model", self.root, "Return a boolean result", [("test", ["x"])])
-        author.review_interface(*args, [{"answer": True}])
+        author.review_interface(*args, [{"answer": True}], image="image")
         with self.assertRaisesRegex(ValueError, "output must be boolean, observed number"):
-            author.review_interface(*args, [{"answer": 1}])
-        client.complete.assert_called_once()
+            author.review_interface(*args, [{"answer": 1}], image="image")
+        self.assertEqual(client.complete.call_count, 2)
+
+    def test_missing_type_citation_gets_one_goal_only_review(self):
+        client = Mock()
+        client.complete.side_effect = [
+            receipt({**COMPATIBLE, "input_quote": ""}),
+            receipt({
+                "input_type": "array", "input_quote": "a list",
+                "output_type": "any", "output_quote": "",
+            }),
+        ]
+        values = [{"wrapper": ["word"]}]
+        spec = author.interface_spec(
+            client, "model", self.root, GOAL, proposed_inputs=values
+        )
+        self.assertEqual(json.loads(client.complete.call_args.args[0].prompt), {"goal": GOAL})
+        issue, = author.interface_issues("image", spec, GOAL, values, [{"answer": 1}])
+        self.assertIn("input must be array, observed object", issue)
+
+    def test_repeated_invalid_type_citation_never_authorizes_an_interface(self):
+        client = Mock()
+        client.complete.side_effect = [
+            receipt({**COMPATIBLE, "input_quote": ""}),
+            receipt({
+                "input_type": "string", "input_quote": "unrelated text",
+                "output_type": "any", "output_quote": "",
+            }),
+        ]
+        with self.assertRaisesRegex(InvalidResponse, "Unverified input type"):
+            author.interface_spec(client, "model", self.root, GOAL)
+        self.assertEqual(client.complete.call_count, 2)
 
     def test_interface_review_dispatch_error_never_redrafts(self):
         args = self.inputs()
@@ -324,6 +375,42 @@ class ProjectTests(unittest.TestCase):
         with self.assertRaises(DispatchError):
             prepare(**args, generate_missing=True)
         self.assertEqual(client.complete.call_count, 2)
+
+    def test_private_example_must_meet_independent_preconditions(self):
+        client = Mock()
+        client.complete.side_effect = [
+            receipt({"case_0": '["reject"]', "case_1": '["keep","pair"]'}),
+            receipt({"case_0": '["first","second"]'}),
+        ]
+        goal = "Count unique words in a list of at least two words"
+        spec = {
+            **COMPATIBLE,
+            "input_check": (
+                "```python\ndef violation(data):\n"
+                "    return 'at least two words' if len(data)<2 else None\n```"
+            ),
+        }
+        examples = [["repeat", ["x", "x"]], ["distinct", ["a", "b"]]]
+        source = author.pair_cases(
+            "image", goal, BASE, CONTRACT, examples, self.root, "model", client, spec=spec
+        )
+        _, pairs, _ = run_fixture("image", source + "\nCONTRACT='words'", "design")
+        self.assertEqual([x[2] for x in pairs], [["first", "second"], ["keep", "pair"]])
+        retry = json.loads(client.complete.call_args.args[0].prompt)
+        self.assertEqual(list(retry["development"]), ["case_0"])
+        self.assertIn("at least two words", retry["errors"]["case_0"])
+        self.assertNotIn("keep", json.dumps(retry))
+
+    def test_input_check_cannot_invent_constraints(self):
+        spec = {
+            **COMPATIBLE,
+            "input_check": "def violation(data): return 'must be sorted' if data else 1/0",
+        }
+        issues = list(author.interface_issues(
+            "image", spec, GOAL, [["z", "a"], []], [{"answer": 2}, {"answer": 0}]
+        ))
+        self.assertIsNone(issues[0])
+        self.assertIn("could not evaluate", issues[1])
 
     def test_invalid_cached_review_does_not_retry_adapter_generation(self):
         args = self.inputs()

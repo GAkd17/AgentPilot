@@ -12,13 +12,23 @@ from agentpilot.domain.common import canonical_json, require_text
 from agentpilot.evaluation.open_ended import Suite
 
 from .alternatives import alternatives, reassess
+from .author import NATIVE_VALUES, interface_issues, interface_spec, source_text
 from .calibration import Calibration, Rejected
-from .checks import answers, measure
+from .checks import answers, check_controls, matches, measure
 from .environment import load_snapshot
 from .models import DispatchError, InvalidResponse, ask, provider, save
 from .prepare import digest, prepare
-from .proposals import PROMOTION, SCOPED_PROMOTION, investigate, propose, reconcile
+from .proposals import (
+    CORROBORATE,
+    PROMOTION,
+    SCOPED_PROMOTION,
+    SIMULATE,
+    investigate,
+    propose,
+    reconcile,
+)
 from .repository import Repository
+from .sandbox import ExecutionFailure
 
 MODES = ("auto", "fixed", "tasks", "evaluator", "both")
 
@@ -80,6 +90,7 @@ class Project:
             adapter=adapter,
             output=folder / "project",
             model=self.model,
+            _parent_snapshot=self.snapshot,
         )
         next_project = Project.read(payload["config"])
         if (
@@ -127,6 +138,7 @@ class SelectionReview:
     client: object
     model: str
     root: Path
+    controls: list
     trust: str = "hold"
     disputed: tuple[str, ...] = ()
 
@@ -192,7 +204,8 @@ class SelectionReview:
 
         # The same comparison cannot be retried for a more favorable verdict.
         evidence = {"goal": suite.goal, "differences": differences}
-        decision["receipt"] = f"selection-{digest(canonical_json(evidence))}.json"
+        key = digest(canonical_json(evidence))
+        decision["receipt"] = f"selection-{key}.json"
         try:
             reply, _ = ask(
                 self.client,
@@ -206,12 +219,73 @@ class SelectionReview:
             decision["reason"] = "No valid independent selection review."
             return incumbent
         decision["reason"] = reply["reason"].strip()
-        if decision["reason"] and reply["winner"].strip().upper() == (
-            "A" if keys[0] == ranked else "B"
+        target = "A" if keys[0] == ranked else "B"
+        winner = reply["winner"].strip().upper()
+        if not decision["reason"] or winner not in ("A", "B", "HOLD"):
+            return incumbent
+        if winner == target or (
+            self.trust == "use"
+            and not self.disputed
+            and self.corroborate(image, evidence, target, key, decision)
         ):
             decision["outcome"] = "supported"
             return ranked
         return incumbent
+
+    def corroborate(self, image, evidence, target, key, decision):
+        """Resolve a disagreement once, only with new independently computed evidence."""
+        changes = evidence["differences"]
+        inputs = [d["input"] for d in changes]
+        check = {"simulation": f"simulation-{key}.json", "status": "unverified"}
+        decision["corroboration"] = check
+        try:
+            draft, _ = ask(
+                self.client,
+                self.model,
+                self.root / check["simulation"],
+                SIMULATE + "\n" + NATIVE_VALUES,
+                {"goal": evidence["goal"], "unlabeled_inputs": inputs},
+                ("source",),
+            )
+            source = source_text(draft["source"])
+            check_controls(image, source, self.controls)
+            results = answers(image, source, "reference", inputs)
+            public = {}
+            for i, (row, result) in enumerate(zip(changes, results, strict=True)):
+                if "answer" not in result or not matches(row[target], result["answer"]):
+                    check["status"] = "disagreed"
+                    return False
+                public[f"change_{i}"] = {**row, "simulation": result, "matches": target}
+
+            # Withhold the ranking, first verdict, scores, controls and private data.
+            check["receipt"] = f"corroboration-{key}.json"
+            review, _ = ask(
+                self.client,
+                self.model,
+                self.root / check["receipt"],
+                PROMOTION + CORROBORATE,
+                {"goal": evidence["goal"], "differences": public},
+                ("winner", "reason", "support"),
+            )
+        except DispatchError:
+            raise
+        except (ValueError, TypeError):
+            return False
+        check.update(
+            status="inconclusive",
+            support=review["support"].strip(),
+            reason=review["reason"].strip(),
+        )
+        if (
+            review["winner"].strip().upper() != target
+            or not check["reason"]
+            or check["support"] not in public
+        ):
+            return False
+        check["status"] = "supported"
+        decision["initial_reason"] = decision["reason"]
+        decision["reason"] = check["reason"]
+        return True
 
 
 def _review(
@@ -234,14 +308,14 @@ def _review(
         exposed,
     )
     try:
-        candidates = {key: value.source for key, value in choices.items()}
         experiment = investigate(
-            client, model, folder, project, source, dev, history, candidates
+            client, model, folder, project, source, dev, history, choices
         )
         compared = experiment.get("compared")
+        alternative = choices[compared].source if compared else None
         if compared:
             decision["compared"] = compared
-            decision["compared_program"] = digest(candidates[compared])
+            decision["compared_program"] = digest(alternative)
         context.simulate(experiment)
         reconcile(
             client,
@@ -251,7 +325,7 @@ def _review(
             source,
             dev,
             experiment,
-            candidates.get(compared),
+            alternative,
         )
         if experiment.get("follow_up"):
             context.simulate(experiment)
@@ -296,10 +370,38 @@ def _review(
                 "Completion has not been established. Investigate the remaining gaps."
             )
         revision = context.verify(proposal)
+        added = revision.suite.tasks[len(project.suite.tasks) :]
+        if added:
+            # Only unlabeled public challenges can guide the independent check.
+            # Neither private inputs nor a per-pair verdict go back to the proposer.
+            spec = interface_spec(
+                client,
+                model,
+                folder,
+                project.suite.goal,
+                proposed_inputs=[json.loads(t.development)["input"] for t in added],
+            )
+            cases = [
+                json.loads(value)
+                for task in added
+                for value in (task.development, task.validation)
+            ]
+            if any(
+                interface_issues(
+                    snap["image"],
+                    spec,
+                    project.suite.goal,
+                    [case["input"] for case in cases],
+                    [{"answer": case["expected"]} for case in cases],
+                )
+            ):
+                raise Rejected(
+                    "The new pairs failed independent input or output checks."
+                )
         decision.update(
             status="accepted",
             after=revision.suite.suite_id,
-            added=len(revision.suite.tasks) - len(project.suite.tasks),
+            added=len(added),
             corrected=revision.changed_answers,
             evaluator_changed=revision.evaluator_changed,
             evidence=revision.evidence,
@@ -383,6 +485,23 @@ def _execute(project, batch_id, rounds, archive, scores):
     return record, public
 
 
+def _rescore_revision(project, revision, archive, best, candidate):
+    """Stage every measurement before publishing a revision or admitting an edit."""
+    image = project.snapshot["image"]
+    staged = dict(archive)
+    version = {}
+    if candidate and digest(candidate.source) not in staged:
+        result = reassess(image, project.suite, revision.suite, staged[best], candidate)
+        if result:
+            version["reassessment"] = result
+            if result["admitted"]:
+                staged[result["program"]] = candidate.source
+    version["scores"] = {
+        key: _score(image, revision.suite, code) for key, code in staged.items()
+    }
+    return version, staged
+
+
 def evolve(
     *, config, output, batches, rounds=1, reviews=2, mode="auto", outer_model=None
 ):
@@ -415,7 +534,7 @@ def evolve(
     history = []
     exposed = set()
     choices = {}
-    selection = SelectionReview(client, model, root)
+    selection = SelectionReview(client, model, root, seed.snapshot["controls"])
 
     def checkpoint(status):
         report.update(
@@ -452,6 +571,32 @@ def evolve(
                     exposed,
                     choices,
                 )
+                if revision:
+                    try:
+                        version, staged = _rescore_revision(
+                            project,
+                            revision,
+                            archive,
+                            best,
+                            choices.get(decision.get("compared")),
+                        )
+                    except ExecutionFailure:
+                        # A program may time out on newly proposed inputs.
+                        # Retain the last complete suite and all its scores.
+                        revision = None
+                        for key in (
+                            "after",
+                            "added",
+                            "corrected",
+                            "evaluator_changed",
+                            "evidence",
+                            "shared_errors",
+                        ):
+                            decision.pop(key)
+                        decision.update(
+                            status="rejected",
+                            feedback="Could not remeasure all programs on the proposed suite.",
+                        )
                 selection.update(decision, project.suite, revision)
                 save(folder / "decision.json", decision)
                 report["decisions"].append({"review": folder.name, **decision})
@@ -475,35 +620,16 @@ def evolve(
                     checkpoint("finished")
                     return report
                 if revision:
-                    version = {}
-                    candidate = choices.get(decision.get("compared"))
-                    if candidate and digest(candidate.source) not in archive:
-                        result = reassess(
-                            image,
-                            project.suite,
-                            revision.suite,
-                            archive[best],
-                            candidate,
-                        )
-                        if result:
-                            version["reassessment"] = result
-                            if result["admitted"]:
-                                archive[result["program"]] = candidate.source
-                    # Remeasure every admitted source under one definition. Do not
-                    # import earlier scores, policy memory, or challenger controls.
-                    rescored = {
-                        key: _score(image, revision.suite, code)
-                        for key, code in archive.items()
-                    }
+                    archive = staged
+                    scores = dict(version["scores"])
                     name = f"v{len(report['versions']) + 1}"
-                    version.update(version=name, scores=dict(rescored))
+                    version["version"] = name
                     best = selection.select(
-                        archive, rescored, best, image, revision.suite, version
+                        archive, scores, best, image, revision.suite, version
                     )
                     project = project.fork(
                         root / name, archive[best], revision.binding, revision.suite
                     )
-                    scores = rescored
                     version.update(
                         run_id=project.run_id,
                         suite=project.suite.suite_id,

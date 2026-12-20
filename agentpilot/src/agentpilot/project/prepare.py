@@ -66,7 +66,9 @@ snapshot = "{identity}"
 """
 
 
-def prepare(*, goal, program, adapter, output, model, generate_missing=False):
+def prepare(
+    *, goal, program, adapter, output, model, generate_missing=False, _parent_snapshot=None
+):
     goal = require_text(goal, "goal")
     model = require_text(model, "model")
     missing = program is None or adapter is None
@@ -91,9 +93,14 @@ def prepare(*, goal, program, adapter, output, model, generate_missing=False):
     )
     revision = Repository(root / "program").seed(source)
     (evaluation / "adapter.py").write_bytes(binding.encode())
+    # Internal version copies always pass a file. Preserve the original source
+    # of authority so that reusing their config does not silently change auto mode.
+    generated = adapter is None or (
+        _parent_snapshot is not None and _parent_snapshot.get("evaluation_origin") == "generated"
+    )
     snapshot = {
         "image": image,
-        "evaluation_origin": "supplied" if adapter else "generated",
+        "evaluation_origin": "generated" if generated else "supplied",
         "revision": revision,
         "adapter_sha256": digest(binding),
         "contract": contract,

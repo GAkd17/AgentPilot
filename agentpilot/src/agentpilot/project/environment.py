@@ -50,14 +50,17 @@ from agentpilot.providers import (
 )
 from agentpilot.search.trace_store import TraceStore
 
+from .author import NATIVE_VALUES
 from .checks import measure
 from .evidence import Census, Measurements, publish
 from .models import InvalidResponse, ask, provider, save
 from .prepare import digest
 from .repository import ENTRY, Repository, functions
+from .sandbox import ExecutionFailure
 
-WORKER = """Implement the selected direction in src/solution.py. Return the complete revised
+WORKER = f"""Implement the selected direction in src/solution.py. Return the complete revised
 Python 3.12 stdlib source in 'source', preserving solve(data) and the public contract.
+{NATIVE_VALUES}
 Use the development observations to fix the general mechanism. The independent expected
 output is the target. Inspect the actual implementation and correct any mistaken diagnosis
 of the selected mechanism using these observations. Do not hard-code cases,
@@ -214,11 +217,16 @@ class Runner:
             ),
         )
         candidate = self.repo.read(child)
-        visible = measure(image, candidate, self.suite.development)
-        rows = {
-            action.parent_id: measure(image, original, self.suite.validation),
-            child: measure(image, candidate, self.suite.validation),
-        }
+        control = measure(image, original, self.suite.validation)
+        try:
+            visible = measure(image, candidate, self.suite.development)
+            comparison = measure(image, candidate, self.suite.validation)
+        except ExecutionFailure:
+            # A candidate can fail before producing any per-case observations.
+            # Never attribute an infrastructure or parent failure to the edit.
+            assert_action_execution_fence_live(fence, self.ctx.lease_manager)
+            return _rejected(action, fence, started, "CandidateExecutionFailed", cost)
+        rows = {action.parent_id: control, child: comparison}
         paired = PairedEvaluationEngine(Measurements(rows), UniformPairedEstimator()).evaluate(
             control_program_id=action.parent_id,
             challenger_program_id=child,

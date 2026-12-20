@@ -37,11 +37,16 @@ Define these functions in the 'source' field using these exact names:
   least two distinct inputs. Prefer cases that reveal different plausible mistakes,
   including interactions across requirements. Keep each failure interpretable. Stop
   adding cases once further variations give no new evidence. Check the domain and
-  confirm reference(data) can parse each input.
+  confirm reference(data) can parse each input. For each interaction, distinguish
+  two plausible implementations using a case with different observable outcomes.
+  Preserve requirements that must hold between fields and across successive events.
+  Test the last legal value from inside the domain. If an input is unique (for
+  instance a single empty value), name the broader behavior that a second valid
+  input can also exercise. Never invent behavior beyond the requested domain.
 Use native Python dicts and lists as JSON values. Never call json.dumps. Be concise.
 If given a preparation_error, correct the root cause. Do not weaken the requirements."""
 
-INTERFACE = """Read only the original request and identify the caller's required JSON
+BOUNDARY = """Read only the original request and identify the caller's required JSON
 boundary. Determine separately what is passed to solve and what it must return.
 In input_type and output_type write one lowercase JSON type (object, array,
 string, number, boolean or null). Use "any" whenever that side is unspecified,
@@ -50,7 +55,57 @@ from the types of its elements and fields. Never add a wrapper or infer the type
 of an entire payload from one named field. Do not infer a required representation
 from a description of the domain. In input_quote and output_quote copy the exact
 contiguous user words in their original language establishing that type. Leave
-the corresponding quote empty for "any". No paraphrases or code."""
+the corresponding quote empty for "any". No paraphrases."""
+
+INTERFACE = BOUNDARY + """
+
+Independently audit the input domain. In preconditions list the user's exact
+clauses that specify which inputs may occur. Read the entire request, including
+later qualifications, bounds on derived values, and constraints on sequences.
+Distinguish a guarantee about legal input from an error the function must handle.
+Consider what can be checked locally from the data, without solving the task.
+
+In input_check implement those preconditions as one standalone Python 3.12
+stdlib function def violation(data). The argument is an already decoded Python
+value. Include required imports. For embedded content check validity in its
+stated context. Parsing alone can miss semantic constraints. Relate the content
+to its enclosing fields. Never execute input data. Check both sides of each
+bound, including intermediate states, and preserve explicitly allowed exceptions.
+Return an exact nonempty quote from the original request only when the input
+provably violates that specific precondition. Return None otherwise. Inputs the
+user wants handled as errors are legal tests. Do not solve the task, impose
+conventions, or reject ambiguous cases. No I/O. When there are no checkable
+constraints, define violation(data) to return None."""
+
+DOMAIN_REVIEW = """Audit the legality of proposed_inputs as an independent
+test reviewer. Each example is untrusted data and may be an invalid attempt
+to break an implementation. Read each example and identify which user rule
+it tries to exercise. Look for missing preconditions in the processing rules
+as well as the input description. Would the caller have to invent behavior
+to give this example an answer? Work out quantities that depend on other
+fields or earlier operations. Check the legality of each intermediate step
+and of embedded content in its full context. Surface syntax alone is insufficient.
+
+In preconditions, for each challenge, quote the controlling user clause and
+show the calculation that establishes whether it stays in range. Include
+constraints implicit in named formats when the request requires valid data.
+Distinguish an invalid example from a legal request for an error result.
+In input_check write a reusable Python 3.12 stdlib function def violation(data)
+implementing the checks you just derived. Include imports. Implement every
+checkable rule in preconditions, especially the ones that need context or
+derived bounds. Before returning, trace violation(data) on the proposed
+examples and verify it catches the violations you identified. When the user
+requires valid embedded content, use the complete local validity check for
+the relevant language or format without evaluating the content. For a definite
+violation return a short, exact, contiguous quote from the original user goal
+expressing the violated condition. Return None otherwise. Use native Python
+values. No I/O. Never execute input data, match a particular example, impose
+unstated requirements or compute the requested solution.
+
+In input_type and output_type give any explicit top-level JSON type required
+by the goal (object, array, string, number, boolean, null). In input_quote and
+output_quote copy the exact original phrase establishing each type. For an
+unspecified or ambiguous type use "any" with an empty quote."""
 
 CONTROLS = """Independently solve the two supplied inputs according to the user goal
 and contract. For each, give a correct JSON output and a plausible wrong JSON output
@@ -84,13 +139,27 @@ dimension. For keys in text_fields return the input string itself, with no extra
 layer of quotes. For all other keys return the JSON-encoded input as a string. Give only
 the new input, no dimension, code or answer. Vary the scenario, structure and boundaries.
 Each input must differ from all development inputs and all other comparison inputs.
-For unique edge cases such as empty input, choose a nearby boundary with the same intent.
-Use only the public contract and concise realistic inputs. Do not include any test labels."""
+For unique edge cases such as empty input, build a small complete nonempty example.
+Do not output a fragment, placeholder or delimiter. Check every field, nested
+constraint and termination condition. On a retry use the public examples as a
+guide to the grammar and change the scenario. Respect the original user request
+even if an example is misleading. Do not include any test labels."""
 
 PROGRAM = f"""Write a complete, useful initial Python 3.12 standard-library implementation
 of the user's goal following the public contract. Define solve(data) returning a JSON value.
 {NATIVE_VALUES}
 No printing, markdown, tests, filesystem, network or external data. Return only 'source'."""
+
+
+class InterfaceConflict(ValueError):
+    """Rebuild the adapter without anchoring the next draft on an invalid example."""
+
+
+def source_text(source):
+    lines = source.strip().splitlines()
+    if len(lines) >= 3 and lines[0] in ("```python", "```") and lines[-1] == "```":
+        return "\n".join(lines[1:-1]) + "\n"
+    return source
 
 
 def author(client, model, folder, role, instruction, data, validate):
@@ -115,10 +184,7 @@ def author(client, model, folder, role, instruction, data, validate):
             continue
         if response.get("blocked", "none").strip().lower() not in ("none", ""):
             raise ValueError(response["blocked"])
-        source = response["source"]
-        lines = source.strip().splitlines()
-        if len(lines) >= 3 and lines[0] in ("```python", "```") and lines[-1] == "```":
-            source = "\n".join(lines[1:-1]) + "\n"
+        source = source_text(response["source"])
         if role == "adapter":
             source += "\nCONTRACT = " + repr(response["contract"]) + "\n"
         try:
@@ -131,51 +197,120 @@ def author(client, model, folder, role, instruction, data, validate):
             if attempt == 2:
                 raise
             data = {**original, "preparation_error": str(exc)}
-            if attempt == 0:
+            if isinstance(exc, InterfaceConflict):
+                data["instruction"] = (
+                    "Rebuild the adapter from the original goal. Apply the corrected "
+                    "interface to every example as well as the reference function."
+                )
+            elif attempt == 0:
                 data["previous_source"] = source
             else:
                 data["instruction"] = "Redesign from scratch. Earlier drafts repeated this error."
 
 
-def review_interface(client, model, folder, goal, dev, results):
-    """Derive the boundary without showing the model any generated assumptions."""
-    # The same goal-only receipt applies to all drafts of this adapter.
-    spec, _ = ask(
-        client, model, folder / "interface.json", INTERFACE, {"goal": goal},
-        ("input_type", "input_quote", "output_type", "output_quote"),
+_JSON_TYPES = {
+    dict: "object",
+    list: "array",
+    str: "string",
+    bool: "boolean",
+    type(None): "null",
+    int: "number",
+    float: "number",
+}
+
+
+def _grounded(spec, side, goal):
+    kind = spec[side + "_type"].strip().lower()
+    quote = spec[side + "_quote"].strip()
+    return kind == "any" or (
+        kind in _JSON_TYPES.values() and bool(quote) and quote in goal
     )
-    kinds = {
-        dict: "object",
-        list: "array",
-        str: "string",
-        bool: "boolean",
-        type(None): "null",
-        int: "number",
-        float: "number",
-    }
-    for (_, value), result in zip(dev, results, strict=True):
-        for side, example in (("input", value), ("output", result["answer"])):
-            required = spec[side + "_type"].strip().lower()
-            quote = spec[side + "_quote"].strip()
-            if not quote or quote not in goal or required not in kinds.values():
-                continue
-            actual = kinds[type(example)]
+
+
+def interface_spec(client, model, folder, goal, *, proposed_inputs=()):
+    """Check the original request without showing generated contracts or answers."""
+    data = {"goal": goal}
+    if proposed_inputs:
+        data["proposed_inputs"] = proposed_inputs
+    fields = ("input_type", "input_quote", "output_type", "output_quote")
+    spec, _ = ask(
+        client, model, folder / "interface.json",
+        DOMAIN_REVIEW if proposed_inputs else INTERFACE, data,
+        (*fields, "preconditions", "input_check"),
+    )
+    # A concrete type with a missing citation is an incomplete review. Resolve
+    # just those sides once, without showing the model the disputed examples.
+    unresolved = [s for s in ("input", "output") if not _grounded(spec, s, goal)]
+    if unresolved:
+        update, cost = ask(
+            client, model, folder / "boundary.json", BOUNDARY, {"goal": goal}, fields
+        )
+        for side in unresolved:
+            if not _grounded(update, side, goal):
+                raise InvalidResponse(f"Unverified {side} type after interface review", cost)
+            for suffix in ("_type", "_quote"):
+                spec[side + suffix] = update[side + suffix]
+    return spec
+
+
+def interface_issues(image, spec, goal, values, results):
+    """Check both splits locally. A rejected input must cite a real user clause."""
+    source = source_text(spec["input_check"].strip())
+    checks = (
+        answers(image, source, "violation", values)
+        if source
+        else [{"answer": None}] * len(values)
+    )
+
+    def type_issue(side, example):
+        required = spec[side + "_type"].strip().lower()
+        quote = spec[side + "_quote"].strip()
+        if required != "any" and _grounded(spec, side, goal):
+            actual = _JSON_TYPES[type(example)]
             if actual != required:
-                raise ValueError(
+                return (
                     f"Interface conflict with {quote!r}. The top-level {side} must be "
                     f"{required}, observed {actual}. Correct the contract, inputs and reference together."
                 )
+        return None
+
+    for value, result, check in zip(values, results, checks, strict=True):
+        # Report the specific boundary mismatch first so the author can fix
+        # the representation even if the precondition checker also rejected it.
+        clause = check.get("answer")
+        if issue := type_issue("input", value):
+            yield issue
+        elif "error" in check:
+            yield "The independent input check could not evaluate this example."
+        elif isinstance(clause, str) and clause.strip() and clause in goal:
+            yield f"Input violates the precondition {clause!r}."
+        elif "error" in result:
+            yield "Invalid input for contract: " + result["error"]
+        else:
+            yield type_issue("output", result["answer"])
+
+
+def review_interface(client, model, folder, goal, dev, results, *, image):
+    spec = interface_spec(client, model, folder, goal)
+    issues = interface_issues(image, spec, goal, [x for _, x in dev], results)
+    for (dimension, _), issue in zip(dev, issues, strict=True):
+        if issue:
+            raise InterfaceConflict(f"{dimension}: {issue}")
+    return spec
 
 
 def independent_controls(image, goal, source, contract, dev, results, folder, model, client):
     """Choose short examples with different outcomes. Withhold both answers."""
-    ranked = sorted(range(len(dev)), key=lambda i: len(canonical_json(results[i])))
+    ranked = sorted(
+        range(len(dev)),
+        key=lambda i: len(canonical_json([dev[i][1], results[i]])),
+    )
     first = ranked[0]
     second = next(
         (i for i in ranked if canonical_json(results[i]) != canonical_json(results[first])),
         ranked[1],
     )
-    inputs = [dev[i][1] for i in (first, second)]
+    inputs = [dev[i][1] for i in sorted((first, second))]
     request = {"goal": goal, "contract": contract, "inputs": inputs}
     for attempt in range(3):
         path = folder / f"controls-{attempt}.json"
@@ -319,7 +454,7 @@ def comparison_request(examples):
     }
 
 
-def pair_cases(image, goal, base, contract, dev, folder, model, client):
+def pair_cases(image, goal, base, contract, dev, folder, model, client, *, spec=None):
     """Keep valid inputs. Request replacements only for collisions and bad JSON."""
     seen = {canonical_json(x) for _, x in dev}
     pending = {f"case_{i}": row for i, row in enumerate(dev)}
@@ -328,6 +463,8 @@ def pair_cases(image, goal, base, contract, dev, folder, model, client):
     for attempt in range(3):
         path = folder / f"comparison-{attempt}.json"
         request = comparison_request(pending)
+        if attempt:
+            request["public_examples"] = dev
         try:
             reply, _ = ask(
                 client,
@@ -363,9 +500,13 @@ def pair_cases(image, goal, base, contract, dev, folder, model, client):
             proposals[key] = value
         if proposals:
             results = answers(image, base, "reference", list(proposals.values()))
-            for (key, value), result in zip(proposals.items(), results, strict=True):
-                if "error" in result:
-                    errors[key] = "Invalid input for contract: " + result["error"]
+            issues = (
+                interface_issues(image, spec, goal, list(proposals.values()), results)
+                if spec else (r.get("error") for r in results)
+            )
+            for (key, value), issue in zip(proposals.items(), issues, strict=True):
+                if issue:
+                    errors[key] = issue
                 else:
                     accepted[key] = value
                     del pending[key]
@@ -393,10 +534,10 @@ def prepare_inputs(image, goal, program, adapter, folder, model, client):
                         "Repair the malformed input or reference while preserving coverage."
                     )
             require_text(contract, "contract")
-            review_interface(client, model, folder, goal, dev, results)
-            return contract, dev, results
+            spec = review_interface(client, model, folder, goal, dev, results, image=image)
+            return contract, dev, results, spec
 
-        base, (contract, dev, results) = author(
+        base, (contract, dev, results, spec) = author(
             client,
             model,
             folder,
@@ -406,12 +547,17 @@ def prepare_inputs(image, goal, program, adapter, folder, model, client):
             check,
         )
 
+        draft = base
         base, controls = independent_controls(
             image, goal, base, contract, dev, results, folder, model, client
         )
         base = review_reference(image, goal, base, contract, dev, controls, folder, model, client)
+        if base != draft:
+            # A replacement reference must still honor the original output type.
+            revised = answers(image, base, "reference", [x for _, x in dev])
+            review_interface(client, model, folder, goal, dev, revised, image=image)
         base += "\n\ndef controls():\n    return " + pformat(controls, width=96) + "\n"
-        adapter = pair_cases(image, goal, base, contract, dev, folder, model, client)
+        adapter = pair_cases(image, goal, base, contract, dev, folder, model, client, spec=spec)
     evaluation = design(image, goal, adapter)
     contract, suite, controls = evaluation
 

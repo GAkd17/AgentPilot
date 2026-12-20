@@ -25,6 +25,7 @@ class Alternative:
     source: str
     action_id: str
     retestable: bool
+    development_passes: tuple[str, ...] = ()
 
 
 def alternatives(project, batch, incumbent):
@@ -49,7 +50,10 @@ def alternatives(project, batch, incumbent):
             raise ValueError("candidate measurement provenance changed")
         seen.add(key)
         choices[f"candidate_{len(choices)}"] = Alternative(
-            source, action["id"], weak_gain(data["outcome"])
+            source,
+            action["id"],
+            weak_gain(data["outcome"]),
+            tuple(key for key, case in data["development"].items() if case["passed"]),
         )
     return choices
 
