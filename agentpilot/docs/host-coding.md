@@ -118,7 +118,11 @@ agentpilot project prepare \
   The new workspace contains a private Git copy. The files you supply stay unchanged.
 * `--generate-missing` authorizes sending the goal and, for a missing adapter, any
   supplied program to OpenRouter. A missing program is generated from the goal and
-  public contract. For a generated adapter, a separate request solves two short
+  public contract. Before a generated adapter defines the interface for later
+  calls, a separate reviewer sees only the original goal. It identifies explicit
+  top-level JSON types and quotes the relevant passages. The host compares
+  those types with the observed development inputs and outputs and requests a
+  new draft on a conflict. Unspecified types remain open. A separate request solves two short
   development inputs without the reference answers. If the controls disagree,
   a separate implementation computes both before proceeding. A reviewer checks development
   results against the goal. When the reviewer disputes an answer, a second
@@ -126,9 +130,10 @@ agentpilot project prepare \
   Unresolved disagreements stop the handoff. Comparison inputs are then generated
   separately and withheld from the initial program and worker. Check the contract
   and coverage yourself. Different calls to one model can share blind spots.
-* Generation from a goal can make up to 20 preparation calls. Adapter, control,
+* Generation from a goal can make up to 21 preparation calls. Adapter, control,
   comparison, program and up to two independent reference generators each allow
-  three attempts. Development review allows two calls. Supplied files skip their generation
+  three attempts. All adapter drafts share one interface review. Development
+  review allows two calls. Supplied files skip their generation
   steps. The runner has its own calls and receipts.
 * Omit `--execute --rounds 1` to stop at the smoke-tested handoff. When authorized,
   the host can continue directly with `agentpilot run` on the generated

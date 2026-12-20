@@ -15,7 +15,7 @@ from .checks import (
     design,
     measure,
 )
-from .models import InvalidResponse, ask, save
+from .models import DispatchError, InvalidResponse, ask, save
 from .repository import functions
 from .sandbox import invoke
 
@@ -24,6 +24,8 @@ Return the complete source in 'source'. If the goal requires missing data/servic
 judging, performance measurement or a non-JSON interface, put the specific reason in 'blocked'
 and return empty source. Otherwise set 'blocked' to 'none'. No markdown or printing.
 Use any supplied program only to understand the interface. Never call it or copy its logic.
+Preserve the caller's JSON boundary exactly. Keep the top-level types and field
+names specified for the input and output. Never introduce a convenience wrapper.
 In the response field 'contract' specify solve(data)'s JSON input and output, edge semantics
 and assumptions, with no examples, answers, implementation or private cases.
 Define these functions in the 'source' field using these exact names:
@@ -38,6 +40,17 @@ Define these functions in the 'source' field using these exact names:
   confirm reference(data) can parse each input.
 Use native Python dicts and lists as JSON values. Never call json.dumps. Be concise.
 If given a preparation_error, correct the root cause. Do not weaken the requirements."""
+
+INTERFACE = """Read only the original request and identify the caller's required JSON
+boundary. Determine separately what is passed to solve and what it must return.
+In input_type and output_type write one lowercase JSON type (object, array,
+string, number, boolean or null). Use "any" whenever that side is unspecified,
+ambiguous or can have multiple top-level types. Distinguish the outer container
+from the types of its elements and fields. Never add a wrapper or infer the type
+of an entire payload from one named field. Do not infer a required representation
+from a description of the domain. In input_quote and output_quote copy the exact
+contiguous user words in their original language establishing that type. Leave
+the corresponding quote empty for "any". No paraphrases or code."""
 
 CONTROLS = """Independently solve the two supplied inputs according to the user goal
 and contract. For each, give a correct JSON output and a plausible wrong JSON output
@@ -56,10 +69,15 @@ Return 'case' equal to the affected key, 'issue' explaining the violation and
 'expected' as the complete corrected JSON output encoded as a string. If the observed
 results are consistent, set case='none', issue='' and expected=''. Do not write code."""
 
-REPAIR = """Write a second independent reference implementation from the user's goal
+NATIVE_VALUES = """The host handles JSON serialization. The argument is already a native Python value,
+including when it is a plain string. Return the native Python result directly.
+Only parse or encode embedded content when the user explicitly requires it."""
+
+REPAIR = f"""Write a second independent reference implementation from the user's goal
 and public contract. Attend to exceptions in the requirements. Return complete standalone
-Python 3.12 stdlib source defining reference(data) and any necessary helpers. No CONTRACT,
-development, tasks, controls, solve, markdown or explanation. Do not hard-code answers."""
+Python 3.12 stdlib source defining reference(data) and any necessary helpers.
+{NATIVE_VALUES}
+No CONTRACT, development, tasks, controls, solve, markdown or explanation. Do not hard-code answers."""
 
 COMPARISON = """For each field in 'development' create one new comparison INPUT for that
 dimension. For keys in text_fields return the input string itself, with no extra
@@ -69,8 +87,9 @@ Each input must differ from all development inputs and all other comparison inpu
 For unique edge cases such as empty input, choose a nearby boundary with the same intent.
 Use only the public contract and concise realistic inputs. Do not include any test labels."""
 
-PROGRAM = """Write a complete, useful initial Python 3.12 standard-library implementation
+PROGRAM = f"""Write a complete, useful initial Python 3.12 standard-library implementation
 of the user's goal following the public contract. Define solve(data) returning a JSON value.
+{NATIVE_VALUES}
 No printing, markdown, tests, filesystem, network or external data. Return only 'source'."""
 
 
@@ -104,6 +123,9 @@ def author(client, model, folder, role, instruction, data, validate):
             source += "\nCONTRACT = " + repr(response["contract"]) + "\n"
         try:
             return source, validate(source)
+        except (DispatchError, InvalidResponse):
+            # Rewriting the source cannot fix a failed independent review.
+            raise
         except (ValueError, SyntaxError, TypeError) as exc:
             save(folder / f"{role}-{attempt}-error.json", {"error": str(exc)})
             if attempt == 2:
@@ -113,6 +135,36 @@ def author(client, model, folder, role, instruction, data, validate):
                 data["previous_source"] = source
             else:
                 data["instruction"] = "Redesign from scratch. Earlier drafts repeated this error."
+
+
+def review_interface(client, model, folder, goal, dev, results):
+    """Derive the boundary without showing the model any generated assumptions."""
+    # The same goal-only receipt applies to all drafts of this adapter.
+    spec, _ = ask(
+        client, model, folder / "interface.json", INTERFACE, {"goal": goal},
+        ("input_type", "input_quote", "output_type", "output_quote"),
+    )
+    kinds = {
+        dict: "object",
+        list: "array",
+        str: "string",
+        bool: "boolean",
+        type(None): "null",
+        int: "number",
+        float: "number",
+    }
+    for (_, value), result in zip(dev, results, strict=True):
+        for side, example in (("input", value), ("output", result["answer"])):
+            required = spec[side + "_type"].strip().lower()
+            quote = spec[side + "_quote"].strip()
+            if not quote or quote not in goal or required not in kinds.values():
+                continue
+            actual = kinds[type(example)]
+            if actual != required:
+                raise ValueError(
+                    f"Interface conflict with {quote!r}. The top-level {side} must be "
+                    f"{required}, observed {actual}. Correct the contract, inputs and reference together."
+                )
 
 
 def independent_controls(image, goal, source, contract, dev, results, folder, model, client):
@@ -218,7 +270,12 @@ def review_reference(image, goal, base, contract, dev, controls, folder, model, 
         if key not in evidence or not report["issue"].strip():
             raise ValueError(f"invalid reference review: {report['issue']}")
         disputed = evidence[key]
-        correction = canonical_json(json.loads(report["expected"]))
+        try:
+            correction = canonical_json(json.loads(report["expected"]))
+        except json.JSONDecodeError:
+            # An ill-formed prediction can raise a question, never supply a label.
+            # The blind implementation must reproduce the original in this case.
+            correction = None
         if correction == canonical_json(disputed["output"]):
             return base
         if attempt:
@@ -245,6 +302,8 @@ def review_reference(image, goal, base, contract, dev, controls, folder, model, 
         observed = canonical_json(revised[list(evidence).index(key)]["answer"])
         if observed == canonical_json(disputed["output"]):
             return base
+        if correction is None:
+            raise ValueError("independent reference disagrees and reviewer supplied invalid JSON")
         if observed != correction:
             raise ValueError("unresolved disagreement across three answers for a development case")
         base = alternate + "\nCONTRACT = " + repr(contract) + "\n"
@@ -333,7 +392,9 @@ def prepare_inputs(image, goal, program, adapter, folder, model, client):
                         f"reference failed for {dimension} with {value!r}: {result['error']}. "
                         "Repair the malformed input or reference while preserving coverage."
                     )
-            return require_text(contract, "contract"), dev, results
+            require_text(contract, "contract")
+            review_interface(client, model, folder, goal, dev, results)
+            return contract, dev, results
 
         base, (contract, dev, results) = author(
             client,

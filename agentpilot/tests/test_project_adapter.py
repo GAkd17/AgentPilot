@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 from agentpilot.app.runtime_config import load_app_config
 from agentpilot.project import author, checks
 from agentpilot.project.environment import load_snapshot
-from agentpilot.project.models import ask
+from agentpilot.project.models import DispatchError, InvalidResponse, ask
 from agentpilot.project.prepare import prepare
 from agentpilot.project.repository import ENTRY
 from agentpilot.project.sandbox import _BOOTSTRAP
@@ -20,6 +20,7 @@ from agentpilot.providers import AccountingStatus, ProviderReceipt
 PROGRAM = "def solve(data):\n    return len(data)\n"
 GOAL = "Count unique words in a list"
 CONTRACT = "Input string array, output integer."
+COMPATIBLE = {"input_type": "array", "input_quote": "a list", "output_type": "any", "output_quote": ""}
 BASE = """
 def reference(data):
     return len(set(data))
@@ -136,6 +137,7 @@ class ProjectTests(unittest.TestCase):
         model = self.client.return_value
         model.complete.side_effect = [
             receipt({"source": BASE, "contract": CONTRACT, "blocked": "none"}),
+            receipt(COMPATIBLE),
             receipt({"correct_0": "1", "wrong_0": "2", "correct_1": "0", "wrong_1": "1"}),
             receipt({"case": "none", "issue": "", "expected": ""}),
             receipt({"case_0": '["b", "a", "b"]', "case_1": "[]"}),
@@ -145,10 +147,11 @@ class ProjectTests(unittest.TestCase):
         report = prepare(**args, generate_missing=True)
         self.assertEqual(report["development_passed"], 1)
         prompts = [json.loads(call.args[0].prompt) for call in model.complete.call_args_list]
-        self.assertEqual(prompts[1], {"goal": GOAL, "contract": CONTRACT, "inputs": [["one", "one"], []]})
-        self.assertNotIn("private", str(prompts[2]))
-        self.assertEqual(prompts[4]["development"], {"case_1": ["empty", []]})
-        self.assertEqual(prompts[5], {"goal": GOAL, "contract": CONTRACT})
+        self.assertEqual(prompts[1], {"goal": GOAL})
+        self.assertEqual(prompts[2], {"goal": GOAL, "contract": CONTRACT, "inputs": [["one", "one"], []]})
+        self.assertNotIn("private", str(prompts[3]))
+        self.assertEqual(prompts[5]["development"], {"case_1": ["empty", []]})
+        self.assertEqual(prompts[6], {"goal": GOAL, "contract": CONTRACT})
         _, _, suite = load_snapshot(load_app_config(report["config"]))
         self.assertIn("private", suite.tasks[1].validation)
         self.assertNotIn("private", str(suite.development))
@@ -244,12 +247,30 @@ class ProjectTests(unittest.TestCase):
         prompt = self.client.return_value.complete.call_args.args[0].prompt
         self.assertEqual(json.loads(prompt), {"goal": GOAL, "contract": CONTRACT})
 
+    def test_unparseable_prediction_requires_independent_confirmation(self):
+        base = "def reference(data): return data.upper()"
+        client = Mock()
+        report = receipt({"case": "case_0", "issue": "Incorrect casing", "expected": "ABC"})
+        client.complete.side_effect = [report, receipt({"source": base})]
+        args = (
+            "image", "Convert to uppercase", base, "Text in and out",
+            [["letters", "abc"], ["digits", "123"]], [["1", "1", "2"]],
+            self.root, "model", client,
+        )
+        self.assertEqual(author.review_reference(*args), base)
+        other = self.root / "disagree"
+        other.mkdir()
+        client.complete.side_effect = [report, receipt({"source": "def reference(data): return data"})]
+        with self.assertRaisesRegex(ValueError, "reviewer supplied invalid JSON"):
+            author.review_reference(*args[:6], other, "model", client)
+
     def test_program_is_preserved_when_adapter_missing(self):
         args = self.inputs()
         args["adapter"] = None
         self.client.return_value.complete.side_effect = [
             receipt({}, raw_finish_reason="length"),
             receipt({"source": BASE, "contract": CONTRACT, "blocked": "none"}),
+            receipt(COMPATIBLE),
             receipt({"correct_0": "1", "wrong_0": "2", "correct_1": "0", "wrong_1": "1"}),
             receipt({"case": "none", "issue": "", "expected": ""}),
             receipt({"case_0": '["a","a","a"]', "case_1": '["b"]'}),
@@ -257,6 +278,64 @@ class ProjectTests(unittest.TestCase):
         report = prepare(**args, generate_missing=True)
         self.assertEqual(report["development_passed"], 1)
         self.assertEqual((args["output"] / "program" / ENTRY).read_text(), PROGRAM)
+
+    def test_wrong_interface_is_repaired_before_authoring_controls(self):
+        args = self.inputs()
+        args.update(goal="Count distinct words. Input is an array of strings.", adapter=None)
+        wrapped = BASE.replace("set(data)", "set(data['items'])").replace(
+            '["one", "one"]', '{"items": ["one", "one"]}'
+        ).replace('["empty", []]', '["empty", {"items": []}]')
+        client = self.client.return_value
+        client.complete.side_effect = [
+            receipt({"source": wrapped, "contract": "Object with items", "blocked": "none"}),
+            receipt({**COMPATIBLE, "input_quote": "an array of strings"}),
+            receipt({"source": BASE, "contract": CONTRACT, "blocked": "none"}),
+            receipt({"correct_0": "1", "wrong_0": "2", "correct_1": "0", "wrong_1": "1"}),
+            receipt({"case": "none", "issue": "", "expected": ""}),
+            receipt({"case_0": '["a","a","a"]', "case_1": '["b"]'}),
+        ]
+        report = prepare(**args, generate_missing=True)
+        prompts = [json.loads(c.args[0].prompt) for c in client.complete.call_args_list]
+        self.assertEqual(prompts[1], {"goal": args["goal"]})
+        self.assertIn("observed object", prompts[2]["preparation_error"])
+        self.assertIn("inputs", prompts[3])
+        self.assertEqual(report["contract"], CONTRACT)
+
+    def test_interface_review_ignores_unquoted_assumptions_and_checks_actual_output(self):
+        client = Mock()
+        client.complete.return_value = receipt({
+            "input_type": "object", "input_quote": "assumed wrapper",
+            "output_type": "boolean", "output_quote": "boolean result",
+        })
+        args = (client, "model", self.root, "Return a boolean result", [("test", ["x"])])
+        author.review_interface(*args, [{"answer": True}])
+        with self.assertRaisesRegex(ValueError, "output must be boolean, observed number"):
+            author.review_interface(*args, [{"answer": 1}])
+        client.complete.assert_called_once()
+
+    def test_interface_review_dispatch_error_never_redrafts(self):
+        args = self.inputs()
+        args.update(program=None, adapter=None)
+        client = self.client.return_value
+        client.complete.side_effect = [
+            receipt({"source": BASE, "contract": CONTRACT, "blocked": "none"}),
+            DispatchError("unresolved"),
+        ]
+        with self.assertRaises(DispatchError):
+            prepare(**args, generate_missing=True)
+        self.assertEqual(client.complete.call_count, 2)
+
+    def test_invalid_cached_review_does_not_retry_adapter_generation(self):
+        args = self.inputs()
+        args.update(program=None, adapter=None)
+        client = self.client.return_value
+        client.complete.side_effect = [
+            receipt({"source": BASE, "contract": CONTRACT, "blocked": "none"}),
+            receipt({}, raw_finish_reason="length"),
+        ]
+        with self.assertRaises(InvalidResponse):
+            prepare(**args, generate_missing=True)
+        self.assertEqual(client.complete.call_count, 2)
 
     def test_no_handoff_for_missing_resources(self):
         args = self.inputs()
