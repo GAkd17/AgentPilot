@@ -62,7 +62,8 @@ Python 3.12 stdlib source defining reference(data) and any necessary helpers. No
 development, tasks, controls, solve, markdown or explanation. Do not hard-code answers."""
 
 COMPARISON = """For each field in 'development' create one new comparison INPUT for that
-dimension. Return the JSON-encoded input as a string in the matching field. Give only
+dimension. For keys in text_fields return the input string itself, with no extra
+layer of quotes. For all other keys return the JSON-encoded input as a string. Give only
 the new input, no dimension, code or answer. Vary the scenario, structure and boundaries.
 Each input must differ from all development inputs and all other comparison inputs.
 For unique edge cases such as empty input, choose a nearby boundary with the same intent.
@@ -250,6 +251,15 @@ def review_reference(image, goal, base, contract, dev, controls, folder, model, 
         rows = revised
 
 
+def comparison_request(examples):
+    # The response schema already encodes every field as a string. A second
+    # decoding would turn valid text such as "123" or "null" into other types.
+    return {
+        "development": examples,
+        "text_fields": [k for k, (_, x) in examples.items() if isinstance(x, str)],
+    }
+
+
 def pair_cases(image, goal, base, contract, dev, folder, model, client):
     """Keep valid inputs. Request replacements only for collisions and bad JSON."""
     seen = {canonical_json(x) for _, x in dev}
@@ -258,6 +268,7 @@ def pair_cases(image, goal, base, contract, dev, folder, model, client):
     errors = {}
     for attempt in range(3):
         path = folder / f"comparison-{attempt}.json"
+        request = comparison_request(pending)
         try:
             reply, _ = ask(
                 client,
@@ -267,7 +278,7 @@ def pair_cases(image, goal, base, contract, dev, folder, model, client):
                 {
                     "goal": goal,
                     "contract": contract,
-                    "development": pending,
+                    **request,
                     "errors": errors,
                 },
                 tuple(pending),
@@ -281,7 +292,7 @@ def pair_cases(image, goal, base, contract, dev, folder, model, client):
         proposals = {}
         for key, text in reply.items():
             try:
-                value = json.loads(text)
+                value = text if key in request["text_fields"] else json.loads(text)
                 encoded = canonical_json(value)
             except ValueError:
                 errors[key] = "Return the JSON-encoded input as a string."

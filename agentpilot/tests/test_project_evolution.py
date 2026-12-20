@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from agentpilot.project import author, checks, evolution
+from agentpilot.project.alternatives import Alternative, reassess, weak_gain
 from agentpilot.project.calibration import Calibration, Rejected, inputs
 from agentpilot.project.models import DispatchError
 from agentpilot.project.prepare import digest, prepare
@@ -942,3 +943,231 @@ class EvolutionTests(unittest.TestCase):
         self.assertEqual(out["initial"], out["selected"])
         self.assertEqual(Path(out["program"]).read_text(), PROGRAM)
         self.assertNotIn(digest(GOOD), out["scores"])
+
+    def test_last_batch_edit_can_be_compared_and_retested_after_new_evidence(self):
+        config = self.seed()
+        # One paired win originally fails the conservative lower bound.
+        self.experiment.side_effect = lambda *args: (
+            investigate(*args) if args[-1] else {}
+        )
+        self.client.complete.side_effect = [
+            finding(),
+            plan("continue_program_rsi"),
+            receipt(
+                {
+                    "compare": "candidate_0",
+                    "hypothesis": "Two nonadjacent repeats",
+                    "requirement": "unique words",
+                    "trials": json.dumps([probe(["a", "b", "a", "b"], 2)]),
+                }
+            ),
+            receipt({"source": REFERENCE}),
+            finding(probe(["z", "z", "z"], 1)),
+            plan("add_tasks", "trial_0"),
+            receipt({"case_0": "accept"}),
+            receipt({"case_0": '["private-new","q","private-new"]'}),
+            supports(PROGRAM, GOOD),
+        ]
+
+        def run(cfg, *, batch_id, **kw):
+            if batch_id != "batch-1":
+                return self.batch()
+            repo, snap, suite = evolution.load_snapshot(cfg)
+            child = repo.commit(snap["revision"], GOOD, snap["measured_at"])
+            folder = cfg.source_directory / "execution" / "candidate"
+            folder.mkdir()
+            data = {
+                "suite_id": suite.suite_id,
+                "child": child,
+                "outcome": {
+                    "action_id": "candidate",
+                    "admission_fate": "rejected",
+                    "constraints_pass": True,
+                    "attribution": "attributable",
+                    "validity": "valid",
+                    "primary_delta_mean": 0.5,
+                    "primary_delta_lower": -0.25,
+                },
+                "development": checks.measure("image", GOOD, suite.development),
+                "comparison": {child: checks.measure("image", GOOD, suite.validation)},
+            }
+            (folder / "measurements.json").write_text(json.dumps(data))
+            return self.batch(
+                SimpleNamespace(
+                    action_id="candidate",
+                    evidence_tier=SimpleNamespace(value="adaptive_b"),
+                    effectiveness=SimpleNamespace(
+                        label=SimpleNamespace(value="failure")
+                    ),
+                    evaluation_validity=SimpleNamespace(value="valid"),
+                )
+            )
+
+        with patch.object(evolution, "run_batch", side_effect=run):
+            report = evolution.evolve(
+                config=config,
+                output=self.root / "comparison",
+                mode="both",
+                batches=2,
+                reviews=1,
+            )
+        first = report["batches"][0]
+        self.assertEqual(first["actions"][0]["admission"], "rejected")
+        self.assertNotIn(digest(GOOD), first["scores"])
+        retest = report["versions"][0]["reassessment"]
+        self.assertTrue(retest["admitted"])
+        self.assertGreater(retest["lower"], 0)
+        self.assertEqual(retest["evidence"]["measured_blocks"], 3)
+        self.assertEqual(retest["fresh_gain"], 1)
+        self.assertEqual(report["selected"], digest(GOOD))
+        prompts = [
+            json.loads(call.args[0].prompt)
+            for call in self.client.complete.call_args_list
+        ]
+        self.assertIn("candidate_0", prompts[2]["candidate_changes"])
+        self.assertNotIn("candidate_0", json.dumps(prompts[4]))
+        self.assertEqual(
+            prompts[5]["experiment"]["trials"]["trial_1"]["alternative"], {"answer": 1}
+        )
+        for secret in ("private", "primary_delta", "admission_fate", digest(GOOD)):
+            self.assertNotIn(secret, json.dumps(prompts))
+
+    def test_reassessment_requires_more_than_a_repeat_vote(self):
+        ctx = self.context()
+        alt = Alternative(GOOD, "prior-action", True)
+        self.assertIsNone(reassess("image", ctx.suite, ctx.suite, PROGRAM, alt))
+        # New evidence where both versions succeed cannot rehabilitate a rejection.
+        extra = ADAPTER.replace(
+            '["empty", [], ["private"]]',
+            '["empty", [], ["private"]], ["new", ["i"], ["k"]]',
+        )
+        _, suite, _ = checks.design("image", GOAL, extra)
+        result = reassess("image", ctx.suite, suite, PROGRAM, alt)
+        self.assertFalse(result["admitted"])
+        self.assertEqual(result["fresh_gain"], 0)
+        self.assertLess(result["lower"], 0)
+        self.assertIsNone(
+            reassess(
+                "image", ctx.suite, suite, PROGRAM, Alternative(GOOD, "other", False)
+            )
+        )
+        self.assertIsNone(
+            reassess("image", self.context(adapter=MIXED).suite, suite, PROGRAM, alt)
+        )
+        evidence = {
+            "admission_fate": "rejected",
+            "attribution": "attributable",
+            "validity": "valid",
+            "constraints_pass": True,
+            "primary_delta_mean": 0.1,
+            "primary_delta_lower": -0.1,
+        }
+        self.assertTrue(weak_gain(evidence))
+        for k, v in (
+            ("constraints_pass", False),
+            ("primary_delta_mean", 0),
+            ("validity", "missing"),
+            ("attribution", "non_attributable"),
+            ("admission_fate", "implementation_rejected"),
+        ):
+            self.assertFalse(weak_gain({**evidence, k: v}))
+
+    def test_candidate_handle_cannot_read_a_file_or_reveal_hidden_inputs(self):
+        cfg = self.seed()
+        project = evolution.Project.read(cfg)
+        for i, (name, trial) in enumerate(
+            (
+                ("../../program", ["ok"]),
+                ("candidate_0", ["private"]),
+                ("candidate_0", ["x", "x"]),
+            )
+        ):
+            self.client.complete.return_value = receipt(
+                {
+                    "compare": name,
+                    "hypothesis": "test",
+                    "requirement": "",
+                    "trials": json.dumps([probe(trial, 1)]),
+                }
+            )
+            folder = self.root / str(i)
+            folder.mkdir()
+            with patch("agentpilot.project.proposals.answers") as run:
+                result = investigate(
+                    self.client,
+                    "model",
+                    folder,
+                    project,
+                    PROGRAM,
+                    {},
+                    [],
+                    {"candidate_0": GOOD},
+                )
+            self.assertFalse(result)
+            run.assert_not_called()
+
+    def test_only_gains_independent_of_dispute_can_be_reviewed(self):
+        ctx = self.context()
+        archive = {digest(PROGRAM): PROGRAM, digest(GOOD): GOOD}
+        scores = {
+            k: evolution._score("image", ctx.suite, v) for k, v in archive.items()
+        }
+        reviewer = evolution.SelectionReview(
+            self.client, "model", self.root, "hold", ("case-000",)
+        )
+
+        def select():
+            return reviewer.select(
+                archive, scores, digest(PROGRAM), "image", ctx.suite, {}
+            )
+
+        self.assertEqual(select(), digest(PROGRAM))
+        self.client.complete.assert_not_called()
+        reviewer.disputed = ("case-001",)
+        self.client.complete.return_value = supports(PROGRAM, GOOD)
+        self.assertEqual(select(), digest(GOOD))
+        payload = json.loads(self.client.complete.call_args.args[0].prompt)
+        self.assertFalse(payload["differences"][0]["disputed"])
+        self.assertNotIn("private", json.dumps(payload))
+        self.assertNotIn("expected", json.dumps(payload))
+
+    def test_only_known_development_ids_can_localize_a_hold(self):
+        ctx = self.context()
+        dev = checks.measure("image", PROGRAM, ctx.suite.development)
+
+        def request(trust):
+            self.client.complete.return_value = plan(
+                "continue_program_rsi", trust=trust
+            )
+            folder = self.root / trust
+            folder.mkdir()
+            return propose(
+                self.client,
+                "model",
+                folder,
+                mode="both",
+                goal=GOAL,
+                contract=ctx.contract,
+                source=PROGRAM,
+                development=dev,
+                history=[],
+            )
+
+        self.assertEqual(request("hold case-000 case-000").disputed, ("case-000",))
+        for trust in ("hold trial_0", "hold case-000 case-999"):
+            p = request(trust)
+            self.assertEqual((p.trust, p.disputed), ("hold", ()))
+        with self.assertRaises(ValueError):
+            request("use case-000")
+
+    def test_text_comparisons_round_trip_without_type_coercion(self):
+        ctx = self.context()
+        self.client.complete.return_value = receipt(
+            {"case_0": "null", "case_1": "[2,3]"}
+        )
+        cases = ctx.pair([probe("x", 1), probe([1], 1)])
+        self.assertEqual([p[2] for p in cases], ["null", [2, 3]])
+        self.assertEqual(
+            json.loads(self.client.complete.call_args.args[0].prompt)["text_fields"],
+            ["case_0"],
+        )

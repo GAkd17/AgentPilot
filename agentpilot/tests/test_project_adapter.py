@@ -69,6 +69,17 @@ def receipt(payload, **kwargs):
 
 
 class ProjectTests(unittest.TestCase):
+    def test_string_comparison_is_already_encoded_by_the_response_schema(self):
+        self.client.complete.return_value = receipt({"case_0": "123", "case_1": "x\0y\tz"})
+        source = author.pair_cases(
+            "image", "length", "def reference(data): return len(data)",
+            "text", [["digits", "0"], ["split", "x"]], self.root, "model", self.client,
+        )
+        _, pairs, _ = run_fixture(
+            "image", source + "\nCONTRACT='text'\ndef controls(): return []", "design"
+        )
+        self.assertEqual([p[2] for p in pairs], ["123", "x\0y\tz"])
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

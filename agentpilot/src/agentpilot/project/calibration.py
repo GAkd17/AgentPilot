@@ -11,7 +11,7 @@ from pprint import pformat
 from agentpilot.domain.common import canonical_json
 from agentpilot.evaluation.open_ended import Suite, calibrate_evaluation
 
-from .author import author
+from .author import author, comparison_request
 from .checks import answers, check_controls, check_inputs, design, matches, measure
 from .models import DispatchError, ask, save
 from .proposals import (
@@ -165,6 +165,11 @@ class Calibration:
                 and not any(
                     not matches(t["grader"], t["prediction"]["expected"])
                     or canonical_json(t["program"]) != canonical_json(t["grader"])
+                    or (
+                        "alternative" in t
+                        and canonical_json(t["alternative"])
+                        != canonical_json(t["grader"])
+                    )
                     for t in trials.values()
                 )
             )
@@ -190,7 +195,7 @@ class Calibration:
         if not fresh:
             return []
         keys = {f"case_{i}": [p["dimension"], p["input"]] for i, p in enumerate(fresh)}
-        data = {"development": keys}
+        data = comparison_request(keys)
         seen = {
             canonical_json(json.loads(c.specification)["input"])
             for c in self.suite.development
@@ -203,7 +208,13 @@ class Calibration:
             reply = self.request(role, PAIR, data, tuple(keys))
             try:
                 pairs = [
-                    [*keys[key], json.loads(reply[key], strict=False)] for key in keys
+                    [
+                        *keys[key],
+                        reply[key]
+                        if key in data["text_fields"]
+                        else json.loads(reply[key], strict=False),
+                    ]
+                    for key in keys
                 ]
                 distinct = {canonical_json(right) for _, _, right in pairs}
                 if not (seen & distinct) and len(distinct) == len(pairs):
@@ -211,7 +222,7 @@ class Calibration:
             except json.JSONDecodeError:
                 pass
             data["instruction"] = (
-                "Create different inputs. Return valid JSON strings with fresh values."
+                "Create different inputs. Keep text_fields as direct strings."
             )
         raise Rejected("The comparison author could not produce distinct inputs.")
 

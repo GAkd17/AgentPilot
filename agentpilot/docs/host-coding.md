@@ -204,6 +204,17 @@ If a prediction conflicts with the grader, a separate call can simulate the
 specification from the goal and unlabeled inputs without seeing either solution,
 their answers or the generated interface description.
 
+When the last batch measured alternative programs, the experiment can also
+request `compare` with one local candidate name, or return `none`. The host
+provides source changes relative to the current program, including edits that
+did not enter the archive. It withholds private results and admission decisions.
+Only the named, measured implementation can be run on the same public trials
+and follow-ups. The response cannot specify a path or executable. Trial results
+are diagnostic. A public tie can motivate a new distinguishing test, and a
+narrow improvement can motivate a test of whether the change generalizes.
+These operations use structured model responses. The host controls the call
+sequence, isolation, verification and budget.
+
 When the public evidence conflicts, a separate call receives the original goal
 and the distinct answers for each disputed input without their origins. It can
 propose smaller follow-up trials to distinguish competing explanations. The
@@ -240,10 +251,27 @@ on the new suite before selecting a seed. Within a version the same run continue
 Selection ranks by comparison passes, then development passes, retaining the
 incumbent on ties. A suite change earns no program improvement credit.
 
+An edit rejected for insufficient evidence can get a fresh paired evaluation
+if the proposer compared it and the verified extension kept every old pair and
+answer. Only valid, attributable, constraint-passing attempts with a positive
+estimate and a negative lower bound qualify. The host freezes a new census
+and repeats the ordinary paired estimator and admission rule against the
+incumbent on the full new comparison set. Entry to the archive also requires
+a net gain on the added private cases. The original rejection and the policy
+record remain intact. See `versions[].reassessment` for the originating action,
+program digests, plan, evidence, lower bound, fresh gain and decision.
+
 In open modes the proposer separately judges whether to use the current ranking.
-A `hold` keeps the incumbent in `best.py` while the inner loop continues to run
-and to record admissions. Admitted alternatives stay available. A later `use`
+A global `hold` keeps the incumbent in `best.py` while the inner loop continues
+to run and record admissions. The proposer can localize a concern by appending
+the relevant development IDs to `hold`. Unknown IDs keep a global hold. A
+candidate must lead both on the full suite and after excluding each disputed
+pair from the ranking. There must also be an observable change outside the
+disputed cases and blind support for an independent improvement. This extra
+check never changes the suite or its weights. Admitted alternatives stay
+available. A later `use`
 decision or a verified grader replacement allows selection to reconsider them.
+A localized concern persists across a repair for any named targets left unchanged.
 A missing or invalid decision cannot release a hold. When a higher-ranked program
 changes public development behavior, another call compares the two anonymous
 outputs against the original goal. It sees only differing public results. The
@@ -264,7 +292,9 @@ admissions and the selected digest, `best.py` for the selected source,
 `review-*/` for receipts and `v*/project/` for each version's evaluation and
 runtime records. With the combined command these are under `evolution/`.
 When present, `review-*/observations.json` records predictions, actual outputs,
-suspected contradictions, simulations and follow-up evidence. Inspect `trust`
+suspected contradictions, simulations and follow-up evidence. A requested
+comparison records `compared` and the alternative's outputs. The corresponding
+decision records `compared_program` locally. Inspect `trust`, `disputed`
 and, when present, `selection` on each version and batch for the ranked program,
 outcome, reason and any `selection-*.json` receipt. An accepted decision's `shared_errors`
 counts public corrections where the program produced the old grader's wrong answer

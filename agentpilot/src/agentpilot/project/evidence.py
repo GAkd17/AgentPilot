@@ -35,6 +35,14 @@ class Census:
             EvaluationCell(t.task_id, t.task_id, t.task_id, i) for i, t in enumerate(suite.tasks)
         )
 
+    def plan(self, action_id):
+        return FrozenPairedPlan(
+            stable_id("json-plan", self.source_scope_id, action_id),
+            EvidenceTier.ADAPTIVE_B,
+            self.cells,
+            len(self.cells),
+        )
+
     def freeze_batch(self, *, state, actions):
         scope = {
             "run_id": state.run_id,
@@ -59,12 +67,7 @@ class Census:
                     sampling_draw=None,
                     prior_snapshot_id=prior.snapshot_id,
                     estimator_contract=UNIFORM_ESTIMATOR_CONTRACT,
-                    plan=FrozenPairedPlan(
-                        stable_id("json-plan", self.source_scope_id, action.action_id),
-                        EvidenceTier.ADAPTIVE_B,
-                        self.cells,
-                        len(self.cells),
-                    ),
+                    plan=self.plan(action.action_id),
                 )
                 for action in actions
             ),

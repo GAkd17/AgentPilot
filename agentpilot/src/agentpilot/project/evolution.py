@@ -11,12 +11,13 @@ from agentpilot.app.runtime_config import load_app_config
 from agentpilot.domain.common import canonical_json, require_text
 from agentpilot.evaluation.open_ended import Suite
 
+from .alternatives import alternatives, reassess
 from .calibration import Calibration, Rejected
 from .checks import answers, measure
 from .environment import load_snapshot
 from .models import DispatchError, InvalidResponse, ask, provider, save
 from .prepare import digest, prepare
-from .proposals import PROMOTION, investigate, propose, reconcile
+from .proposals import PROMOTION, SCOPED_PROMOTION, investigate, propose, reconcile
 from .repository import Repository
 
 MODES = ("auto", "fixed", "tasks", "evaluator", "both")
@@ -93,9 +94,13 @@ class Project:
         return next_project
 
 
-def _score(image, suite, source):
+def _score(image, suite, source, *, exclude=()):
     def count(cases):
-        return sum(row["passed"] for row in measure(image, source, cases).values())
+        return sum(
+            row["passed"]
+            for key, row in measure(image, source, cases).items()
+            if key not in exclude
+        )
 
     return {
         "development": count(suite.development),
@@ -123,17 +128,35 @@ class SelectionReview:
     model: str
     root: Path
     trust: str = "hold"
+    disputed: tuple[str, ...] = ()
+
+    def update(self, decision, prior, revision):
+        # Invalid decisions cannot lift a hold. A verified replacement resolves
+        # a localized dispute only where it actually changed the public answer.
+        self.trust = decision.get("trust", "hold")
+        self.disputed = decision.get("disputed", ())
+        if revision and revision.evaluator_changed:
+            unchanged = {
+                a.task_id
+                for a, b in zip(prior.development, revision.suite.development)
+                if a == b
+            }
+            self.disputed = tuple(k for k in self.disputed if k in unchanged)
+            if not self.disputed:
+                self.trust = "use"
 
     def select(self, archive, scores, incumbent, image, suite, record):
         ranked = _select(archive, scores, incumbent)
         if self.client is None:
             return ranked
         record["trust"] = self.trust
+        if self.disputed:
+            record["disputed"] = self.disputed
         if ranked == incumbent:
             return incumbent
         decision = {"ranked": ranked, "outcome": "held"}
         record["selection"] = decision
-        if self.trust == "hold":
+        if self.trust == "hold" and not self.disputed:
             decision["reason"] = "The current ranking has not been cleared for use."
             return incumbent
 
@@ -143,10 +166,26 @@ class SelectionReview:
         inputs = [json.loads(c.specification)["input"] for c in suite.development]
         left, right = [answers(image, archive[k], "solve", inputs) for k in keys]
         differences = [
-            {"input": x, "A": a, "B": b}
-            for x, a, b in zip(inputs, left, right, strict=True)
+            {
+                "input": x,
+                "A": a,
+                "B": b,
+                **({"disputed": c.task_id in self.disputed} if self.disputed else {}),
+            }
+            for c, x, a, b in zip(suite.development, inputs, left, right, strict=True)
             if canonical_json(a) != canonical_json(b)
         ]
+        if self.disputed:
+            # Remove the entire pair, including its hidden counterpart, only
+            # for this sensitivity check. The full ranking must also agree.
+            decision["reason"] = "No independent gain outside the disputed cases."
+            if not any(not d["disputed"] for d in differences):
+                return incumbent
+            check = {
+                k: _score(image, suite, archive[k], exclude=self.disputed) for k in keys
+            }
+            if _select(keys, check, incumbent) != ranked:
+                return incumbent
         if not differences:
             decision["outcome"] = "unchanged_public_behavior"
             return ranked
@@ -159,7 +198,7 @@ class SelectionReview:
                 self.client,
                 self.model,
                 self.root / decision["receipt"],
-                PROMOTION,
+                PROMOTION + SCOPED_PROMOTION if self.disputed else PROMOTION,
                 evidence,
                 ("winner", "reason"),
             )
@@ -175,7 +214,9 @@ class SelectionReview:
         return incumbent
 
 
-def _review(project, source, client, model, mode, folder, history, can_finish, exposed):
+def _review(
+    project, source, client, model, mode, folder, history, can_finish, exposed, choices
+):
     snap = project.snapshot
     dev = measure(snap["image"], source, project.suite.development)
     decision = {"before": project.suite.suite_id}
@@ -193,9 +234,25 @@ def _review(project, source, client, model, mode, folder, history, can_finish, e
         exposed,
     )
     try:
-        experiment = investigate(client, model, folder, project, source, dev, history)
+        candidates = {key: value.source for key, value in choices.items()}
+        experiment = investigate(
+            client, model, folder, project, source, dev, history, candidates
+        )
+        compared = experiment.get("compared")
+        if compared:
+            decision["compared"] = compared
+            decision["compared_program"] = digest(candidates[compared])
         context.simulate(experiment)
-        reconcile(client, model, folder, project, source, dev, experiment)
+        reconcile(
+            client,
+            model,
+            folder,
+            project,
+            source,
+            dev,
+            experiment,
+            candidates.get(compared),
+        )
         if experiment.get("follow_up"):
             context.simulate(experiment)
         trials = experiment.get("trials", {})
@@ -224,6 +281,7 @@ def _review(project, source, client, model, mode, folder, history, can_finish, e
         decision.update(
             action=proposal.action,
             trust=proposal.trust,
+            disputed=proposal.disputed,
             reason=proposal.reason,
             requirement=proposal.requirement,
         )
@@ -356,6 +414,7 @@ def evolve(
     }
     history = []
     exposed = set()
+    choices = {}
     selection = SelectionReview(client, model, root)
 
     def checkpoint(status):
@@ -391,13 +450,9 @@ def evolve(
                     history,
                     can_finish,
                     exposed,
+                    choices,
                 )
-                # An unusable decision cannot release a held program. A verified
-                # replacement changes the grading basis. Public changes must
-                # still be justified independently before they can be published.
-                selection.trust = decision.get("trust", "hold")
-                if revision and revision.evaluator_changed:
-                    selection.trust = "use"
+                selection.update(decision, project.suite, revision)
                 save(folder / "decision.json", decision)
                 report["decisions"].append({"review": folder.name, **decision})
                 history.append(
@@ -406,6 +461,7 @@ def evolve(
                         for k in (
                             "action",
                             "trust",
+                            "disputed",
                             "evaluator_changed",
                             "hypothesis",
                             "reason",
@@ -419,6 +475,20 @@ def evolve(
                     checkpoint("finished")
                     return report
                 if revision:
+                    version = {}
+                    candidate = choices.get(decision.get("compared"))
+                    if candidate and digest(candidate.source) not in archive:
+                        result = reassess(
+                            image,
+                            project.suite,
+                            revision.suite,
+                            archive[best],
+                            candidate,
+                        )
+                        if result:
+                            version["reassessment"] = result
+                            if result["admitted"]:
+                                archive[result["program"]] = candidate.source
                     # Remeasure every admitted source under one definition. Do not
                     # import earlier scores, policy memory, or challenger controls.
                     rescored = {
@@ -426,7 +496,7 @@ def evolve(
                         for key, code in archive.items()
                     }
                     name = f"v{len(report['versions']) + 1}"
-                    version = {"version": name, "scores": dict(rescored)}
+                    version.update(version=name, scores=dict(rescored))
                     best = selection.select(
                         archive, rescored, best, image, revision.suite, version
                     )
@@ -447,6 +517,8 @@ def evolve(
         best = selection.select(archive, scores, best, image, project.suite, record)
         record.update(selected=best, scores=dict(scores))
         report["batches"].append(record)
+        if mode != "fixed" and index < batches:
+            choices = alternatives(project, record, best)
         progress = {"batch": batch_id, "attempts": visible}
         # Only surface the public rationale, never internal ranking data.
         if "selection" in record and record["selection"]["outcome"] == "held":
