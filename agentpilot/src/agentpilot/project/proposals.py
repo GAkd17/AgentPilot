@@ -81,9 +81,11 @@ current grader, which may be wrong. Never take the proposed patch as truth.
 Use compare to name the most informative candidate. This requests execution
 of that exact candidate on your trials and follow-ups. It also nominates the
 edit for retesting after a verified extension, even if you return no trials.
-If the original program is still leading at the end, your latest comparison
-of a trusted, admitted tie may nominate it for one independent test. Prefer a
-candidate that could solve an important gap over a cosmetic rewrite.
+If the original program still leads at the end, a comparison can nominate
+a trusted tie or an inconclusive gain for the single independent test.
+Choose an edit whose improvement should survive fresh inputs. Look for a
+counterexample before trusting a small apparent gain. Prefer a candidate
+that could solve an important gap over a cosmetic rewrite.
 A public gain is a reason to seek independent corroboration. A loss can reveal a regression or
 a faulty target. For a tie, read the patch and identify a behavior the tests
 may have missed. Prefer a contrast with a falsifiable prediction over another

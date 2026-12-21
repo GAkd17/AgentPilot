@@ -948,6 +948,66 @@ class EvolutionTests(unittest.TestCase):
         self.assertEqual(Path(out["program"]).read_text(), GOOD)
         self.assertEqual(self.client.complete.call_count, 4)
 
+    def test_inconclusive_edit_only_gets_the_unused_terminal_test(self):
+        config = self.seed(PROGRAM)
+        candidate = Alternative(GOOD, "earlier", True)
+        decisions = [
+            ({"status": "continue", "trust": "use"}, None),
+            ({
+                "status": "continue", "trust": "use", "compared": "candidate_0",
+                "compared_program": digest(GOOD),
+            }, None),
+        ]
+        self.client.complete.side_effect = confirmation_drafts()
+        with (
+            patch.object(evolution, "run_batch", return_value=self.batch()),
+            patch.object(evolution, "alternatives", return_value={"candidate_0": candidate}),
+            patch.object(evolution, "_review", side_effect=decisions),
+        ):
+            out = evolution.evolve(
+                config=config, output=self.root / "reserve", mode="both", batches=2
+            )
+        self.assertEqual(out["nomination"], "proposer_comparison_on_inconclusive_gain")
+        self.assertEqual(out["nominated_action"], "earlier")
+        self.assertEqual(out["candidate"], digest(GOOD))
+        self.assertEqual(out["confirmation"]["outcome"], "confirmed")
+        self.assertEqual(Path(out["program"]).read_text(), GOOD)
+        self.assertEqual(self.client.complete.call_count, 4)
+        for batch in out["batches"]:
+            self.assertEqual(batch["selected"], digest(PROGRAM))
+            self.assertNotIn(digest(GOOD), batch["scores"])
+
+    def test_terminal_screen_cannot_revive_a_disputed_or_obsolete_nomination(self):
+        ctx = self.context()
+        selection = evolution.Selection()
+        edit = Alternative(GOOD, "previous", True)
+        decision = {"trust": "use", "compared_program": digest(GOOD)}
+        for change, revision in [
+            ({"trust": "hold"}, None),
+            ({"trust": "hold", "disputed": ("case-000",)}, None),
+            (decision, SimpleNamespace(evaluator_changed=False)),
+        ]:
+            selection.update(decision, ctx.suite, None, edit)
+            self.assertEqual(selection.pending, edit)
+            selection.update(change, ctx.suite, revision)
+            self.assertIsNone(selection.pending)
+        selection.update(decision, ctx.suite, None, Alternative(WEAK, "different", True))
+        self.assertIsNone(selection.pending)
+
+    def test_terminal_screen_requires_an_unadmitted_gain_without_any_lost_case(self):
+        ctx = self.context()
+        loses_one = "def solve(data): return -1 if not data else len(set(data))"
+        loses_private = "def solve(data): return -1 if len(data)==1 else len(set(data))"
+        for code, eligible in [(GOOD, False), (PROGRAM, True), (loses_one, True), (loses_private, True)]:
+            selection = evolution.Selection(
+                trust="use", pending=Alternative(code, "previous", eligible)
+            )
+            self.assertIsNone(selection.pending_scores("image", ctx.suite, PROGRAM, {}))
+        selection = evolution.Selection(trust="use", pending=Alternative(GOOD, "previous", True))
+        self.assertIsNone(selection.pending_scores("image", ctx.suite, PROGRAM, {digest(GOOD): {}}))
+        with patch.object(evolution, "measure", side_effect=ExecutionFailure("failed")):
+            self.assertIsNone(selection.pending_scores("image", ctx.suite, PROGRAM, {}))
+
     def test_terminal_oracle_can_protect_a_correct_program_from_a_trusted_wrong_grader(self):
         config = self.seed(GOOD, MIXED)
         self.client.complete.side_effect = [

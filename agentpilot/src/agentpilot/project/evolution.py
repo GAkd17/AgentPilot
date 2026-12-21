@@ -10,7 +10,7 @@ from agentpilot.app.runtime_config import load_app_config
 from agentpilot.domain.common import canonical_json, require_text
 from agentpilot.evaluation.open_ended import Suite
 
-from .alternatives import alternatives, reassess
+from .alternatives import Alternative, alternatives, reassess
 from .author import interface_issues, interface_spec
 from .calibration import Calibration, Rejected
 from .checks import measure
@@ -137,8 +137,9 @@ class Selection:
     fixed: bool = False
     trust: str = "hold"
     disputed: tuple[str, ...] = ()
+    pending: Alternative | None = None
 
-    def update(self, decision, prior, revision):
+    def update(self, decision, prior, revision, compared=None):
         # Invalid decisions cannot lift a hold. A verified replacement resolves
         # a localized dispute only where it actually changed the public answer.
         # A rejected extension with an explicit use decision cannot revoke
@@ -156,6 +157,47 @@ class Selection:
             self.disputed = tuple(k for k in self.disputed if k in unchanged)
             if not self.disputed:
                 self.trust = "use"
+        # An inconclusive edit cannot cross a change of labels or a dispute.
+        if revision or self.trust != "use" or self.disputed:
+            self.pending = None
+        elif compared is not None:
+            self.pending = (
+                compared if decision.get("compared_program") == digest(compared.source)
+                else None
+            )
+
+    def pending_scores(self, image, suite, initial, scores):
+        """Screen one public nomination without admitting it or awarding credit."""
+        candidate = self.pending
+        if (
+            self.fixed
+            or self.trust != "use"
+            or self.disputed
+            or not candidate
+            or not candidate.retestable
+            or digest(candidate.source) in scores
+        ):
+            return None
+        # A gain against a previous parent need not be a gain over the seed.
+        # Check individual cases on both splits before spending the one test.
+        result = {}
+        for split, cases in (("development", suite.development), ("comparison", suite.validation)):
+            try:
+                before = measure(image, initial, cases)
+                after = measure(image, candidate.source, cases)
+            except ExecutionFailure:
+                return None
+            if any(
+                "error" in row or (before[k]["passed"] and not row["passed"])
+                for k, row in after.items()
+            ):
+                return None
+            if split == "comparison" and not any(
+                row["passed"] and not before[k]["passed"] for k, row in after.items()
+            ):
+                return None
+            result[split] = sum(row["passed"] for row in after.values())
+        return result
 
     def challenger(self, initial, best, scores, decisions):
         """One nomination before confirmation. A tied edit earns no policy credit."""
@@ -467,15 +509,26 @@ def evolve(
         published = best if selection.fixed else report["initial"]
         terminal = not selection.fixed and status in ("finished", "budget_exhausted")
         challenger = best
+        finalists = archive
+        final_scores = dict(scores)
         if terminal:
             challenger = selection.challenger(
                 published, best, scores, report["decisions"]
             )
             if challenger != best:
                 report["nomination"] = "proposer_comparison_on_tie"
+            elif challenger == published and selection.pending:
+                measured = selection.pending_scores(image, project.suite, seed.source, scores)
+                if measured:
+                    edit = selection.pending
+                    challenger = digest(edit.source)
+                    finalists = {**archive, challenger: edit.source}
+                    final_scores[challenger] = measured
+                    report["nomination"] = "proposer_comparison_on_inconclusive_gain"
+                    report["nominated_action"] = edit.action_id
         if not selection.fixed:
             report["candidate"] = challenger
-            (root / "candidate.py").write_bytes(archive[challenger].encode())
+            (root / "candidate.py").write_bytes(finalists[challenger].encode())
         if terminal:
             if challenger == published:
                 outcome = {"outcome": "unchanged", "reason": "no_challenger"}
@@ -488,7 +541,7 @@ def evolve(
                     root / "confirmation",
                     project,
                     seed.source,
-                    archive[challenger],
+                    finalists[challenger],
                     exposed,
                 )
             report["confirmation"] = outcome
@@ -497,13 +550,13 @@ def evolve(
         report.update(
             status=status,
             selected=published,
-            scores=dict(scores),
+            scores=final_scores,
             pairs=len(project.suite.tasks),
             suite=project.suite.suite_id,
             config=str(project.root / "runtime.toml"),
             program=str(root / "best.py"),
         )
-        (root / "best.py").write_bytes(archive[published].encode())
+        (root / "best.py").write_bytes(finalists[published].encode())
         save(root / "evolution.json", report)
 
     checkpoint("running")
@@ -554,7 +607,9 @@ def evolve(
                             status="rejected",
                             feedback="Could not remeasure all programs on the proposed suite.",
                         )
-                selection.update(decision, project.suite, revision)
+                selection.update(
+                    decision, project.suite, revision, choices.get(decision.get("compared"))
+                )
                 save(folder / "decision.json", decision)
                 report["decisions"].append({"review": folder.name, **decision})
                 history.append(

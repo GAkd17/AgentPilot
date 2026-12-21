@@ -377,13 +377,24 @@ records remain separate. Inspect `actions[].feedback` for the evidence behind
 a skip. Memory can still describe the attempt as unresolved. Reassessment
 never assigns retroactive reward. Fixed-mode copies use the original rule.
 
-**Delivery.** A completed open-mode run can compare one admitted challenger
+**Delivery.** A completed open-mode run can compare one challenger
 against the starting program. During research and after an interruption,
 `best.py` keeps the starting program. An unresolved global hold blocks a
 replacement. If the starting program still leads, the latest trusted proposer
 comparison of an admitted edit tied on both scores can nominate that edit for
 the single terminal test. This requires a trusted ranking and leaves batch
-selection and policy credit unchanged. Inspect `nomination` and `candidate.py`.
+selection and policy credit unchanged.
+
+If that leaves no challenger, a proposer comparison can nominate an
+inconclusive positive edit for the unused terminal test. The original edit
+must qualify for reassessment. A suite change or a dispute clears this
+nomination. The host remeasures the edit against the initial program on
+both splits. It requires a comparison gain, no lost case and no candidate
+error. A failed screen leaves the initial program in place. This path never
+changes the archive, batch selection, original rejection or learning credit.
+Only the ordinary blind test below can publish the edit. Inspect `nomination`,
+`nominated_action`, `candidate.py` and the final `scores`, which include
+the challenger even when it never entered the batch archive.
 With no challenger there are no terminal calls. A fixed run keeps the
 ordinary ranking throughout.
 
