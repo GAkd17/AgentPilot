@@ -32,7 +32,10 @@ to solve, without a label, answer or extra wrapper. Preserve the top-level type
 and field names. The host calls generate with many independent integer seeds.
 Use a local random.Random(seed) and compact loops. Vary combinations of related
 values, length, order and interactions. Satisfy all preconditions by construction,
-including intermediate states. Keep each instance small. No comments, external
+including intermediate states. For each generated field check the actual values
+your code constructs against the exact user wording. Check every branch with
+nontrivial inputs. Avoid relying on empty or degenerate cases for validity.
+Keep each instance small. No comments, external
 state, I/O, prints, tests or markdown. Aim for under 50 lines. """
 
 WORKLOADS = {
@@ -108,13 +111,20 @@ def _workloads(project, seeds, spec, exposed, draft, supplement):
         # The sampling phase cannot inspect program scores. Failed draws
         # count against the budget, and explicit rule violations are excluded.
         values = [row["answer"] for row in rows if "answer" in row]
-        issues = input_issues(image, spec, suite.goal, values, strict=True)
-        return [x for x, issue in zip(values, issues, strict=True) if not issue]
+        issues = list(input_issues(image, spec, suite.goal, values, strict=True))
+        valid = [x for x, issue in zip(values, issues, strict=True) if not issue]
+        return valid, next(filter(None, issues), "")
 
     def preflight(code):
+        issue = ""
         try:
-            pilot = generate(code, list(range(16)))
-            if not pilot:
+            seeds = list(range(16))
+            pilot, issue = generate(code, seeds)
+            distinct = {canonical_json(x) for x in pilot}
+            seen.update(distinct)
+            # A broken sampler can appear to run when its only valid output
+            # is a repeated fallback. Reject that draft before any scoring.
+            if not pilot or (len(pilot) < len(seeds) and len(distinct) == 1):
                 raise ValueError("invalid sample")
             rows = answers(image, project.binding, "reference", pilot)
             if any(
@@ -122,14 +132,14 @@ def _workloads(project, seeds, spec, exposed, draft, supplement):
                 for r in rows
             ):
                 raise ValueError("incompatible sample")
-            seen.update(canonical_json(x) for x in pilot)
             pilots.extend(pilot)
             return pilot
         except (ValueError, TypeError, SyntaxError):
             # Never expose private adapter errors, case contents or labels.
             raise ValueError(
                 "Sampler failed on preflight. Check that every call returns exactly "
-                "one legal input with all required fields, types and constraints."
+                "one legal input with all required fields, types and constraints. "
+                "Vary the valid outputs. " + issue
             ) from None
 
     samplers = {}
@@ -148,10 +158,11 @@ def _workloads(project, seeds, spec, exposed, draft, supplement):
     draws = {name: [seeds.getrandbits(53) for _ in range(DRAWS)] for name in samplers}
     for name, sources in samplers.items():
         sample = draws[name]
-        values = generate(sources[0], sample)
+        values, _ = generate(sources[0], sample)
         if len(sources) > 1:
             extra = [seeds.getrandbits(53) for _ in range(DRAWS)]
-            values.extend(generate(sources[1], extra))
+            additional, _ = generate(sources[1], extra)
+            values.extend(additional)
         invalid[name] = DRAWS * len(sources) - len(values)
         fresh = []
         for value in values:

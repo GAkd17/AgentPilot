@@ -169,6 +169,7 @@ class Calibration:
             or not trials
             or (
                 not self.simulation
+                and not experiment.get("simulate")
                 and not experiment.get("violations")
                 and not any(
                     not matches(t["grader"], t["prediction"]["expected"])

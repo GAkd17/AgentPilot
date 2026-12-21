@@ -70,11 +70,12 @@ def confirmation_drafts():
     ]
 
 
-def experiment(*cases, invariant=""):
+def experiment(*cases, invariant="", simulate="no"):
     return receipt(
         {
             "hypothesis": "Changing spelling can change the number of unique words.",
             "invariant": invariant,
+            "simulate": simulate,
             "requirement": "unique words",
             "trials": json.dumps(cases),
         }
@@ -798,6 +799,21 @@ class EvolutionTests(unittest.TestCase):
         })
         self.assertEqual(context.binding, MIXED)
 
+    def test_proposer_can_request_blind_execution_without_requiring_a_violation(self):
+        project = evolution.Project.read(self.seed(WEAK, MIXED))
+        context = self.context(WEAK, MIXED)
+        self.client.complete.side_effect = [
+            experiment(probe(["X", "x"], 1), simulate="yes"),
+            receipt({"source": REFERENCE}),
+        ]
+        observed = investigate(self.client, "model", self.root, project, WEAK, {}, [])
+        self.assertTrue(observed["simulate"])
+        self.assertNotIn("violations", observed)
+        context.simulate(observed)
+        context.simulate(observed)
+        self.assertEqual(self.client.complete.call_count, 2)
+        self.assertEqual(observed["trials"]["trial_0"]["simulation"], {"answer": 2})
+
     def test_failed_or_absent_diagnostic_cannot_fabricate_a_disagreement(self):
         project = evolution.Project.read(self.seed(GOOD))
         for i, check in enumerate(["", "def violation(pair): return 1/0"]):
@@ -1273,6 +1289,7 @@ class EvolutionTests(unittest.TestCase):
                     "compare": "candidate_0",
                     "hypothesis": "Two nonadjacent repeats",
                     "invariant": "",
+                    "simulate": "no",
                     "requirement": "unique words",
                     "trials": json.dumps([probe(["a", "b", "a", "b"], 2)]),
                 }
@@ -1408,6 +1425,7 @@ class EvolutionTests(unittest.TestCase):
                     "compare": name,
                     "hypothesis": "test",
                     "invariant": "def violation(pair): return 'hidden'",
+                    "simulate": "yes",
                     "requirement": "",
                     "trials": json.dumps([probe(trial, 1)]),
                 }
@@ -1650,6 +1668,7 @@ class EvolutionTests(unittest.TestCase):
                 "trials": "incomplete",
                 "hypothesis": "bad input",
                 "invariant": "",
+                "simulate": "no",
                 "requirement": "",
             }
         )

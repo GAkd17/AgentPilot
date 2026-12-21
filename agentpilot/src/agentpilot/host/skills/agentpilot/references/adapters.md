@@ -71,6 +71,8 @@ The host runs them and can check conflicting predictions with a blind simulation
 The optional `invariant` checks a property of public input and output pairs.
 Inspect `violations` even when program and grader agree. A violation can
 trigger a simulation but cannot directly change the score or the grader.
+The proposer can also request a blind simulation of unanimous trials
+with `simulate` set to `yes`.
 The proposer sees diffs and public cases gained or lost. It can request one
 measured edit from the last batch by name for the same trials and follow-ups.
 When hand examples do not distinguish the edit, the proposer can generate

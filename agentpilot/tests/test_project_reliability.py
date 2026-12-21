@@ -294,6 +294,26 @@ class ConfirmationTests(unittest.TestCase):
         self.assertNotIn("private", str(repair))
         self.assertEqual(result["fresh"], 2 * confirmation.DRAWS)
 
+    def test_preflight_reports_a_cited_constraint_for_a_broken_sampler(self):
+        self.client.complete.side_effect = [
+            receipt({**COMPATIBLE, "input_check": (
+                "def violation(x): return 'unique words' if x and not isinstance(x[0], str) else None"
+            )}),
+            receipt({"source": "def generate(seed): return [42] if seed%2 else ['fallback']"}),
+            receipt({"source": "def generate(seed): return ['u'+str(seed)] * 2"}),
+            receipt({"source": "def generate(seed): return ['v'+str(seed)] * 3"}),
+            receipt({"source": REFERENCE}),
+        ]
+        result = confirmation.confirm(
+            self.client, "model", self.root / "repair", self.project, PROGRAM, GOOD, set()
+        )
+        self.assertEqual(result["outcome"], "confirmed")
+        self.assertEqual(result["fresh"], 2 * confirmation.DRAWS)
+        repair = json.loads(self.client.complete.call_args_list[2].args[0].prompt)
+        self.assertIn("unique words", repair["preparation_error"])
+        self.assertNotIn("fallback", repair["preparation_error"])
+        self.assertNotIn("private", str(repair))
+
     def test_blocked_execution_checks_every_item_and_rejects_instability(self):
         values = list(range(2 * confirmation.BLOCK + 1))
         with patch.object(confirmation, "answers", wraps=checks.answers) as calls:

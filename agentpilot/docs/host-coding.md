@@ -233,7 +233,7 @@ and validates the results before changing a suite or a program.
 
 | Decision | Structured request | Host responsibility |
 | --- | --- | --- |
-| Find a counterexample | `trials`, optional `compare` | Resolve the named edit, isolate execution and compare observed outputs. |
+| Find a counterexample | `trials`, `simulate`, optional `compare` | Resolve the named edit, isolate execution and compare observed outputs. |
 | Challenge a shared answer | Optional `invariant` source | Run a separate check on public input and result pairs and return the reported violations. |
 | Test a new behavior or plausible shortcut | `add_tasks` with public probes | Verify targets, check which behavior the probes expose and create independent pairs. |
 | Investigate a grading defect | `repair_evaluator` with input IDs or corrections | Recompute targets and verify any proposed reference replacement. |
@@ -251,7 +251,8 @@ The proposer can also supply a short `violation(pair)` function or leave
 from development or the initial public trials. It can check a necessary
 property, such as whether a reported allocation conserves the available total.
 Equal pairs share a result. A failure can trigger a blind simulation of the
-trials even when the prediction, program and evaluator all agree. The simulation
+trials even when the prediction, program and evaluator all agree. The proposer
+can also request this independently with `simulate` set to `yes`. The simulation
 uses the original goal and unlabeled examples. A failed control allows another
 draft within the same three attempts without revealing the control.
 An invariant supplies evidence only. The proposer may dispute it, and the
@@ -388,7 +389,9 @@ ordinary ranking throughout.
    budget and decision rule in `confirmation/plan.json`.
 2. From the goal and public contract, independently draft one sampler for
    ordinary usage and one for challenging interactions. Neither sees programs,
-   scores or previous tests. Pilot each on 16 seeds. When both programs
+   scores or previous tests. Pilot each on 16 seeds. If invalid draws leave
+   a single repeated fallback or no valid input, request a repair before
+   scoring. The repair can cite the failed input requirement. When both programs
    behave identically on a pilot, the host can share the unlabeled public
    inputs where they differ with a supplemental sampler request. If the
    development results tie on every input, the host also checks up to 64
