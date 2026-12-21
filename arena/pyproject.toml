@@ -25,6 +25,7 @@ classifiers = [
 dependencies = []
 
 [project.optional-dependencies]
+polymarket = ["aiohttp>=3.9,<4", "tomli-w>=1"]
 dsh-baseline = [
     "deepseek-harness-sdk==0.1.0rc6",
     "deepseek-harness-runtime-bin==0.1.0rc6",
@@ -75,6 +76,8 @@ include = [
 ]
 
 [tool.setuptools.package-data]
+"rsi_arena.benchmarks.harbor_runtime" = ["pi_provider_relay.mjs", "pi_launch.sh"]
+"rsi_arena.benchmarks.polymarket" = ["requirements.txt"]
 "rsi_arena.benchmarks.aime" = ["data/*.json"]
 "rsi_arena.benchmarks.tb21" = [
     "verifier_dependency_closure.json",
