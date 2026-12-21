@@ -1,4 +1,6 @@
 recursive-include examples *.toml
+include examples/polymarket_prepare.py examples/polymarket_review.py
+include scripts/prepare_pi_seed.sh
 recursive-include examples *.template
 recursive-include docs *.md
 recursive-include src/rsi_arena/benchmarks *.md

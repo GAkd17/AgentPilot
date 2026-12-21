@@ -494,7 +494,7 @@ AgentPilot/
 │   ├── uv.lock
 │   ├── examples/               public formal experiment configs
 │   └── src/rsi_arena/
-│       ├── benchmarks/         AIME, TB2.1, SWE, and BrowseComp adapters
+│       ├── benchmarks/         AIME, TB2.1, SWE, BrowseComp and Polymarket adapters
 │       └── baselines/          Codex, DSH, OpenEvolve, ShinkaEvolve
 │
 └── openspace/                  🧬 OpenSpace project
@@ -514,6 +514,7 @@ AgentPilot/
 - **[Terminal-Bench 2.1](https://github.com/harbor-framework/terminal-bench-2-1)**: benchmark for completing complex tasks in terminal environments.
 - **[SWE-bench Verified](https://huggingface.co/datasets/SWE-bench/SWE-bench_Verified)**: human-validated tasks for resolving real GitHub issues.
 - **[BrowseComp-Plus](https://huggingface.co/datasets/Tevatron/browsecomp-plus)**: deep research benchmark over a fixed corpus of web documents.
+- **[Polymarket forecasting](arena/docs/polymarket-news.md)** evaluates binary forecasts against resolved markets using archived news captured by a fixed cutoff.
 
 ### Methods and Baselines
 

@@ -14,6 +14,7 @@ Arena reuses the following benchmarks to measure learning progress and generaliz
 | Coding / terminal | **Terminal-Bench 2.1** | [Terminal-Bench 2.1](https://github.com/harbor-framework/terminal-bench-2-1)                                                                     |
 | Software repair   | **SWE-bench Verified** | [SWE-bench](https://github.com/SWE-bench/SWE-bench)                                                                                            |
 | Research / browse | **BrowseComp-Plus**    | [BrowseComp-Plus](https://huggingface.co/datasets/Tevatron/browsecomp-plus)                                                                     |
+| Forecasting       | **Polymarket**         | [Historical binary markets and frozen news](docs/polymarket-news.md) |
 
 <a id="supported-methods"></a>
 
@@ -55,6 +56,7 @@ Choose one route:
 | Terminal-Bench 2.1 | [Prepare the task images](docs/tb21-offline-verifier.md), then continue below. |
 | SWE-bench Verified | Follow its complete [prepare → configure → run guide](docs/swe-bench-verified.md). |
 | BrowseComp-Plus | Follow its complete [prepare → configure → run guide](docs/browsecomp-plus.md). |
+| Polymarket | [Prepare archived evidence, run Pi and review forecasts](docs/polymarket-news.md) through the generic Arena launcher. |
 
 The remaining steps cover AIME and Terminal-Bench. Their supplied configurations run ten candidates:
 
