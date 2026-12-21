@@ -8,6 +8,7 @@ import os
 from datetime import datetime
 
 from agentpilot.app import ExecutionResult
+from agentpilot.app.assembly import RuntimeFactory
 from agentpilot.app.bindings import (
     ActionRunnerBinding,
     AssemblyDependencies,
@@ -55,6 +56,7 @@ from .checks import measure
 from .evidence import Census, Measurements, publish
 from .models import InvalidResponse, ask, provider, save
 from .prepare import digest
+from .reliability import screen_feedback
 from .repository import ENTRY, Repository, functions
 from .sandbox import ExecutionFailure
 
@@ -130,6 +132,17 @@ class Runner:
         self.ctx, self.repo, self.snapshot, self.suite = ctx, repo, snapshot, suite
         self.client, self.model, self.root = client, model, root
         self.store, self.compat, self.descriptor = store, compat, descriptor
+
+    def _comparison(self, source):
+        cases = self.suite.validation
+        image = self.snapshot["image"]
+        rows = measure(image, source, cases)
+        if self.snapshot.get("screen_feedback"):
+            # A second execution is a stability check, never an extra observation.
+            repeat = measure(image, source, cases[::-1])
+            if canonical_json(rows) != canonical_json(repeat):
+                raise ExecutionFailure("unstable comparison behavior")
+        return rows
 
     def execute(self, action, fence):
         with self.ctx.unit_of_work() as work:
@@ -217,10 +230,10 @@ class Runner:
             ),
         )
         candidate = self.repo.read(child)
-        control = measure(image, original, self.suite.validation)
+        control = self._comparison(original)
         try:
             visible = measure(image, candidate, self.suite.development)
-            comparison = measure(image, candidate, self.suite.validation)
+            comparison = self._comparison(candidate)
         except ExecutionFailure:
             # A candidate can fail before producing any per-case observations.
             # Never attribute an infrastructure or parent failure to the edit.
@@ -246,6 +259,8 @@ class Runner:
             child_descriptor=self.descriptor,
             child_cell_results={k: v["passed"] for k, v in rows[child].items()},
         )
+        if self.snapshot.get("screen_feedback"):
+            outcome = screen_feedback(outcome, control, comparison)
         path = folder / "measurements.json"
         measurements = {
             "suite_id": self.suite.suite_id,
@@ -265,6 +280,14 @@ class Runner:
             when = outcome.completed_at
         publish(self.ctx, self.store, self.repo, self.compat, child, child, visible, when)
         return ExecutionResult(worker, outcome)
+
+
+def run_batch(config, *, run_id, batch_id, rounds):
+    """Use the standard runner with the project environment only."""
+    if config.environment.factory != "agentpilot.project.environment:create_dependencies":
+        raise ValueError("expected a prepared Python JSON project")
+    factory = RuntimeFactory(config, create_dependencies(config))
+    return factory.build(run_id=run_id, batch_id=batch_id).run(rounds=rounds)
 
 
 def create_dependencies(config):

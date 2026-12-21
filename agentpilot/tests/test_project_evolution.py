@@ -61,13 +61,13 @@ def finding(*cases):
     return receipt({"finding": "Verify exact spelling.", "trials": json.dumps(cases)})
 
 
-def supports(before, after):
-    return receipt(
-        {
-            "winner": "A" if digest(after) < digest(before) else "B",
-            "reason": "Matches the requested count.",
-        }
-    )
+def confirmation_drafts():
+    return [
+        receipt(COMPATIBLE),
+        receipt({"source": "def generate(seed): return ['ordinary'+str(seed)] * 2"}),
+        receipt({"source": "def generate(seed): return ['stress'+str(seed)] * 3"}),
+        receipt({"source": REFERENCE}),
+    ]
 
 
 def experiment(*cases):
@@ -163,6 +163,8 @@ class EvolutionTests(unittest.TestCase):
             run.call_args_list[1].kwargs["run_id"],
         )
         self.assertEqual(out["decisions"], [])
+        self.assertFalse(version.snapshot["screen_feedback"])
+        self.assertNotIn("confirmation", out)
         self.assertEqual(before, snapshot.read_bytes())
         self.provider.assert_not_called()
         self.experiment.assert_not_called()
@@ -464,7 +466,6 @@ class EvolutionTests(unittest.TestCase):
         self.client.complete.side_effect = [
             finding(),
             plan("continue_program_rsi"),
-            supports(PROGRAM, WEAK),
             plan("add_tasks", probe(["a", "A"], 2)),
             receipt({"case_0": "accept"}),
             receipt({"source": REFERENCE}),
@@ -472,6 +473,7 @@ class EvolutionTests(unittest.TestCase):
             receipt(COMPATIBLE),
             finding(),
             plan("finish"),
+            *confirmation_drafts(),
         ]
 
         def inner(cfg, *, run_id, batch_id, rounds):
@@ -792,7 +794,7 @@ class EvolutionTests(unittest.TestCase):
             plan("continue_program_rsi", trust="hold"),
             finding(),
             plan("continue_program_rsi"),
-            supports(PROGRAM, GOOD),
+            *confirmation_drafts(),
         ]
 
         def run(project, batch_id, rounds, archive, scores):
@@ -810,27 +812,82 @@ class EvolutionTests(unittest.TestCase):
         self.assertEqual(first["selected"], digest(PROGRAM))
         self.assertEqual(first["selection"]["outcome"], "held")
         self.assertIn(digest(GOOD), first["scores"])
-        self.assertEqual(last["selection"]["outcome"], "supported")
+        self.assertEqual(last["selection"]["outcome"], "provisional")
+        self.assertEqual(out["confirmation"]["outcome"], "confirmed")
+        self.assertTrue(evolution.Project.read(out["config"]).snapshot["screen_feedback"])
         self.assertEqual(Path(out["program"]).read_text(), GOOD)
         prompts = [
             json.loads(call.args[0].prompt)
             for call in self.client.complete.call_args_list
         ]
         self.assertEqual(prompts[3]["history"][0]["trust"], "hold")
-        self.assertEqual(set(prompts[-1]), {"goal", "differences"})
-        self.assertEqual(len(prompts[-1]["differences"]), 1)
-        self.assertEqual(set(prompts[-1]["differences"][0]), {"A", "B", "input"})
+        self.assertEqual(len(prompts), 8)
+        self.assertEqual(set(prompts[-3]), {"goal", "contract"})
+        self.assertEqual(prompts[-3], prompts[-2])
+        self.assertEqual(prompts[-4], {"goal": GOAL})
+        self.assertEqual(prompts[-1]["unlabeled_inputs"], [["one", "one"], []])
         self.assertNotIn("private", json.dumps(prompts))
         self.assertNotIn(digest(GOOD), json.dumps(prompts))
 
-    def test_blind_reviewer_can_protect_a_correct_program_from_a_trusted_wrong_grader(
-        self,
-    ):
+    def test_only_the_latest_trusted_admitted_tie_can_challenge_the_seed(self):
+        scores = {
+            k: {"development": 3, "comparison": 3}
+            for k in ("start", "earlier", "later", "disputed", "not_requested")
+        }
+        scores["weaker"] = {"development": 2, "comparison": 3}
+        decisions = [
+            {"compared_program": k, "trust": "use"}
+            for k in ("earlier", "later", "weaker", "rejected")
+        ]
+        decisions.append({"compared_program": "disputed", "trust": "hold"})
+        selection = evolution.Selection(trust="use")
+        self.assertEqual(selection.challenger("start", "start", scores, decisions), "later")
+        self.assertEqual(selection.challenger("start", "leader", scores, decisions), "leader")
+        self.assertEqual(selection.challenger("start", "start", scores, []), "start")
+        for locked in (evolution.Selection(), evolution.Selection(fixed=True, trust="use")):
+            self.assertEqual(locked.challenger("start", "start", scores, decisions), "start")
+
+    def test_tie_needs_terminal_evidence_and_never_rewrites_the_batch(self):
+        config = self.seed(WEAK)
+        decision = {
+            "status": "continue",
+            "trust": "use",
+            "compared_program": digest(GOOD),
+        }
+
+        def run(project, batch_id, rounds, archive, scores):
+            archive[digest(GOOD)] = GOOD
+            scores[digest(GOOD)] = {"development": 2, "comparison": 2}
+            return {"status": "policy_updated"}, []
+
+        self.client.complete.side_effect = [
+            receipt(COMPATIBLE),
+            receipt({"source": "def generate(seed): return ['FR', 'fr', str(seed)]"}),
+            receipt({"source": "def generate(seed): return ['NX', 'nx', str(seed)]"}),
+            receipt({"source": REFERENCE}),
+        ]
+        with (
+            patch.object(evolution, "_execute", side_effect=run),
+            patch.object(evolution, "_review", return_value=(decision, None)),
+        ):
+            out = evolution.evolve(
+                config=config, output=self.root / "nomination", mode="both", batches=1
+            )
+        self.assertEqual(out["nomination"], "proposer_comparison_on_tie")
+        self.assertEqual(out["batches"][0]["selected"], digest(WEAK))
+        self.assertEqual(out["candidate"], digest(GOOD))
+        self.assertEqual(out["confirmation"]["outcome"], "confirmed")
+        self.assertEqual(Path(out["program"]).read_text(), GOOD)
+        self.assertEqual(self.client.complete.call_count, 4)
+
+    def test_terminal_oracle_can_protect_a_correct_program_from_a_trusted_wrong_grader(self):
         config = self.seed(GOOD, MIXED)
         self.client.complete.side_effect = [
             finding(),
             plan("continue_program_rsi"),
-            supports(WEAK, GOOD),
+            receipt(COMPATIBLE),
+            receipt({"source": "def generate(seed): return ['FR', 'fr', str(seed)]"}),
+            receipt({"source": "def generate(seed): return ['NX', 'nx', str(seed)]"}),
             receipt({"source": REFERENCE}),
         ]
 
@@ -843,114 +900,32 @@ class EvolutionTests(unittest.TestCase):
             out = evolution.evolve(
                 config=config, output=self.root / "conflict", mode="both", batches=1
             )
-        self.assertEqual(out["batches"][0]["selection"]["outcome"], "held")
-        self.assertEqual(
-            out["batches"][0]["selection"]["corroboration"]["status"], "disagreed"
-        )
+        self.assertEqual(out["candidate"], digest(WEAK))
+        self.assertEqual(out["confirmation"]["reason"], "oracle_conflict")
         self.assertEqual(Path(out["program"]).read_text(), GOOD)
+        self.assertEqual((self.root / "conflict/candidate.py").read_text(), WEAK)
         self.assertNotIn("private", self.client.complete.call_args.args[0].prompt)
 
-    def test_unresolved_promotion_call_aborts_and_ambiguous_verdict_holds(self):
-        ctx = self.context()
-        guard = evolution.SelectionReview(self.client, "model", self.root, ctx.controls, "use")
-        archive = {"a": PROGRAM, "b": GOOD}
-        scores = {
-            "a": {"comparison": 1, "development": 1},
-            "b": {"comparison": 2, "development": 2},
-        }
+    def test_dispatch_failure_never_publishes_the_provisional_candidate(self):
+        config = self.seed()
         self.client.complete.side_effect = [
-            receipt({"winner": "hold", "reason": "ambiguous"}),
-            receipt({"source": "def reference(data): return len(data)"}),
-            receipt({"winner": "B", "reason": ""}),
-            receipt({"bad": "shape"}),
-            DispatchError("unresolved"),
+            finding(), plan("continue_program_rsi"), DispatchError("unresolved")
         ]
-        for i in range(3):
-            guard.root = self.root / str(i)
-            guard.root.mkdir()
-            for _ in range(2):
-                self.assertEqual(
-                    guard.select(archive, scores, "a", "image", ctx.suite, {}), "a"
-                )
-        guard.root = self.root
-        with self.assertRaises(DispatchError):
-            guard.select(archive, scores, "a", "image", ctx.suite, {})
-        self.assertEqual(self.client.complete.call_count, 5)
 
-    def test_conflict_requires_independent_execution_and_a_real_public_citation(self):
-        ctx = self.context()
-        guard = evolution.SelectionReview(self.client, "model", self.root, ctx.controls, "use")
-        archive = {"a": PROGRAM, "b": GOOD}
-        scores = {
-            "a": {"comparison": 1, "development": 1},
-            "b": {"comparison": 2, "development": 2},
-        }
-        for support, expected in [("change_0", "b"), ("none", "a"), ("unknown", "a")]:
-            with self.subTest(support=support):
-                guard.root = self.root / support
-                guard.root.mkdir()
-                self.client.reset_mock()
-                self.client.complete.side_effect = [
-                    receipt({"winner": "A", "reason": "Count all occurrences."}),
-                    receipt({"source": REFERENCE}),
-                    receipt({"reason": "Duplicates count once.", "support": support}),
-                ]
-                for _ in range(2):
-                    record = {}
-                    selected = guard.select(archive, scores, "a", "image", ctx.suite, record)
-                    self.assertEqual(selected, expected)
-                self.assertEqual(self.client.complete.call_count, 3)
-                prompts = [json.loads(c.args[0].prompt) for c in self.client.complete.call_args_list]
-                self.assertEqual(prompts[1], {"goal": GOAL, "unlabeled_inputs": [["one", "one"]]})
-                self.assertEqual(
-                    prompts[2]["differences"]["change_0"],
-                    {
-                        "input": ["one", "one"],
-                        "simulation": {"answer": 1},
-                        "alternative": {"answer": 2},
-                    },
-                )
-                self.assertNotIn("private", json.dumps(prompts))
-                self.assertNotIn("occurrences", json.dumps(prompts))
-                self.assertNotIn("comparison", json.dumps(prompts))
-                if expected == "b":
-                    self.assertEqual(record["selection"]["corroboration"]["status"], "supported")
-                    self.assertEqual(record["selection"]["initial_reason"], "Count all occurrences.")
+        def run(project, batch_id, rounds, archive, scores):
+            archive[digest(GOOD)] = GOOD
+            scores[digest(GOOD)] = {"development": 2, "comparison": 2}
+            return {"status": "policy_updated"}, []
 
-    def test_one_wrong_output_prevents_a_second_vote_even_if_other_cases_match(self):
-        ctx = self.context()
-        guard = evolution.SelectionReview(self.client, "model", self.root, ctx.controls, "use")
-        partial = "def solve(data): return len(set(data)) if data else 3"
-        baseline = "def solve(data): return len(data) + 10"
-        scores = {
-            "a": {"comparison": 1, "development": 0},
-            "b": {"comparison": 2, "development": 1},
-        }
-        self.client.complete.side_effect = [
-            receipt({"winner": "hold", "reason": "Both may have errors."}),
-            receipt({"source": REFERENCE}),
-        ]
-        record = {}
-        selected = guard.select(
-            {"a": baseline, "b": partial}, scores, "a", "image", ctx.suite, record
-        )
-        self.assertEqual(selected, "a")
-        self.assertEqual(record["selection"]["corroboration"]["status"], "disagreed")
-        self.assertEqual(self.client.complete.call_count, 2)
-
-    def test_uncertain_simulation_dispatch_aborts_selection(self):
-        ctx = self.context()
-        guard = evolution.SelectionReview(self.client, "model", self.root, ctx.controls, "use")
-        self.client.complete.side_effect = [
-            receipt({"winner": "hold", "reason": "Need an independent check."}),
-            DispatchError("unresolved simulation"),
-        ]
-        scores = {
-            "a": {"comparison": 1, "development": 1},
-            "b": {"comparison": 2, "development": 2},
-        }
-        with self.assertRaisesRegex(DispatchError, "unresolved simulation"):
-            guard.select({"a": PROGRAM, "b": GOOD}, scores, "a", "image", ctx.suite, {})
+        folder = self.root / "pending"
+        with patch.object(evolution, "_execute", side_effect=run), self.assertRaises(DispatchError):
+            evolution.evolve(config=config, output=folder, mode="both", batches=1)
+        report = json.loads((folder / "evolution.json").read_text())
+        self.assertEqual(report["status"], "running")
+        self.assertEqual(report["selected"], digest(PROGRAM))
+        self.assertEqual((folder / "best.py").read_text(), PROGRAM)
+        self.assertEqual((folder / "candidate.py").read_text(), GOOD)
+        self.assertEqual(self.client.complete.call_count, 3)
 
     def test_invalid_trust_and_held_finish_are_not_success(self):
         config = self.seed(GOOD)
@@ -1229,7 +1204,7 @@ class EvolutionTests(unittest.TestCase):
             receipt({"case_0": "accept"}),
             receipt({"case_0": '["private-new","q","private-new"]'}),
             receipt(COMPATIBLE),
-            supports(PROGRAM, GOOD),
+            *confirmation_drafts(),
         ]
 
         def run(cfg, *, batch_id, **kw):
@@ -1390,29 +1365,15 @@ class EvolutionTests(unittest.TestCase):
         scores = {
             k: evolution._score("image", ctx.suite, v) for k, v in archive.items()
         }
-        reviewer = evolution.SelectionReview(
-            self.client, "model", self.root, ctx.controls, "hold", ("case-000",)
-        )
+        selection = evolution.Selection(trust="hold", disputed=("case-000",))
 
         def select():
-            return reviewer.select(
-                archive, scores, digest(PROGRAM), "image", ctx.suite, {}
-            )
+            return selection.select(archive, scores, digest(PROGRAM), "image", ctx.suite, {})
 
         self.assertEqual(select(), digest(PROGRAM))
-        self.client.complete.assert_not_called()
-        reviewer.disputed = ("case-001",)
-        self.client.complete.return_value = receipt({"winner": "hold", "reason": "Disputed."})
-        self.assertEqual(select(), digest(PROGRAM))
-        self.client.complete.assert_called_once()
-        reviewer.root = self.root / "supported"
-        reviewer.root.mkdir()
-        self.client.complete.return_value = supports(PROGRAM, GOOD)
+        selection.disputed = ("case-001",)
         self.assertEqual(select(), digest(GOOD))
-        payload = json.loads(self.client.complete.call_args.args[0].prompt)
-        self.assertFalse(payload["differences"][0]["disputed"])
-        self.assertNotIn("private", json.dumps(payload))
-        self.assertNotIn("expected", json.dumps(payload))
+        self.client.complete.assert_not_called()
 
     def test_only_known_development_ids_can_localize_a_hold(self):
         ctx = self.context()

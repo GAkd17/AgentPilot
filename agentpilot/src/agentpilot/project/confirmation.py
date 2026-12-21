@@ -1,0 +1,289 @@
+"""One terminal comparison for an open-ended deterministic Python project."""
+
+from __future__ import annotations
+
+import json
+import secrets
+from collections import Counter
+from random import Random
+
+from agentpilot.domain.common import canonical_json
+
+from .author import (
+    NATIVE_VALUES,
+    author,
+    input_issues,
+    interface_spec,
+    source_text,
+    type_issue,
+)
+from .checks import answers, check_controls, matches
+from .models import DispatchError, InvalidResponse, ask, save
+from .prepare import digest
+from .proposals import SIMULATE
+from .reliability import SIGN_LEVEL, sign_probability
+
+DRAWS = 256
+SAMPLER = """Design an independent blind workload from the original user request.
+Use the public contract for the exact JSON interface. Return short Python 3.12
+stdlib source defining generate(seed). Each call returns exactly ONE native input
+to solve, without a label, answer or extra wrapper. Preserve the top-level type
+and field names. The host calls generate with many independent integer seeds.
+Use a local random.Random(seed) and compact loops. Vary combinations of related
+values, length, order and interactions. Satisfy all preconditions by construction,
+including intermediate states. Keep each instance small. No comments, external
+state, I/O, prints, tests or markdown. Aim for under 50 lines. """
+
+WORKLOADS = {
+    "ordinary": """Model real everyday usage of the requested application. Choose
+a varied, representative distribution. Make related records interact, as they do
+in a real workflow. Prefer meaningful sequences of related events over isolated
+records. Exercise decision rules by creating several eligible options together,
+with realistic repeats, ties, and changes to the same state over time.""",
+    "stress": """Try to falsify plausible shortcuts in an implementation. Identify
+different ways an apparently good solution might fail. Sample scenarios near the
+decisive boundaries, especially exceptions and interacting rules. Construct the
+triggering condition deliberately, then randomize its surroundings. Work
+backwards from an output where two plausible rules would disagree. Force the
+prerequisites for that decision in the code. When there are multiple criteria,
+make earlier ones tie so later ones matter, and make a tempting choice wrong.
+Ensure changes survive to the observable output. Stay within the user's domain.""",
+}
+CONTRAST = """
+Two anonymous implementations differ on the supplied public inputs. Neither
+is authoritative. Identify the decision that could cause that difference.
+Construct fresh realistic situations that test the same assumption by other
+paths. Preserve causal relationships among fields, including ties, while
+varying context and combining constraints. Include nearby cases where the
+opposite choice should be correct. Do not copy or simply rename examples.
+If no meaningful additional distribution is justified, return empty source."""
+
+ORACLE = f"""{SIMULATE}
+{NATIVE_VALUES}
+Honor the user's semantics over any generated description. The contract describes
+the public interface only. Define reference(data), even if the contract calls the
+interface solve. Implement the actual result, distinguishing what is observed,
+when it becomes known, and what the user wants reported. Verify all exceptions."""
+
+
+def _stable(image, source, mode, values):
+    rows = answers(image, source, mode, values)
+    other = answers(image, source, mode, values[::-1])
+    if canonical_json(rows) != canonical_json(other[::-1]):
+        raise ValueError("unstable_" + mode)
+    return rows
+
+
+def _workloads(project, seeds, spec, exposed, draft, supplement):
+    """Finalize the sampling plan on separate pilots before drawing the test."""
+    snap = project.snapshot
+    image, suite = snap["image"], project.suite
+    seen = set(exposed)
+    seen.update(canonical_json(x) for x, _, _ in snap["controls"])
+    seen.update(
+        canonical_json(json.loads(c.specification)["input"])
+        for c in suite.development + suite.validation
+    )
+    groups = {}
+    invalid = {}
+
+    def generate(code, sample):
+        rows = _stable(image, code, "generate", sample)
+        # The sampling phase cannot inspect program scores. Failed draws
+        # count against the budget, and explicit rule violations are excluded.
+        values = [row["answer"] for row in rows if "answer" in row]
+        issues = input_issues(image, spec, suite.goal, values, strict=True)
+        return [x for x, issue in zip(values, issues, strict=True) if not issue]
+
+    def preflight(code):
+        try:
+            pilot = generate(code, list(range(16)))
+            if not pilot:
+                raise ValueError("invalid sample")
+            rows = answers(image, project.binding, "reference", pilot)
+            if any(
+                "error" in r or type_issue(spec, suite.goal, "output", r["answer"])
+                for r in rows
+            ):
+                raise ValueError("incompatible sample")
+            seen.update(canonical_json(x) for x in pilot)
+            return pilot
+        except (ValueError, TypeError, SyntaxError):
+            # Never expose private adapter errors, case contents or labels.
+            raise ValueError(
+                "Sampler failed on preflight. Check that every call returns exactly "
+                "one legal input with all required fields, types and constraints."
+            ) from None
+
+    samplers = {}
+    for name, focus in WORKLOADS.items():
+        code, pilot = draft(name, SAMPLER + focus, preflight)
+        samplers[name] = [code]
+        extra = supplement(name, focus, pilot)
+        if extra:
+            try:
+                preflight(extra)
+            except ValueError:
+                continue
+            samplers[name].append(extra)
+
+    # Broad samples are always kept. No score-dependent stopping or rewrites.
+    draws = {name: [seeds.getrandbits(53) for _ in range(DRAWS)] for name in samplers}
+    for name, sources in samplers.items():
+        sample = draws[name]
+        values = generate(sources[0], sample)
+        if len(sources) > 1:
+            extra = [seeds.getrandbits(53) for _ in range(DRAWS)]
+            values.extend(generate(sources[1], extra))
+        invalid[name] = DRAWS * len(sources) - len(values)
+        fresh = []
+        for value in values:
+            key = canonical_json(value)
+            if key not in seen:
+                fresh.append(value)
+                seen.add(key)
+        groups[name] = fresh
+    return groups, invalid, [name for name, codes in samplers.items() if len(codes) > 1]
+
+
+def confirm(client, model, folder, project, original, candidate, exposed):
+    """Freeze one challenger. Never feed terminal results into another decision."""
+    folder.mkdir()
+    snap = project.snapshot
+    image = snap["image"]
+    suite = project.suite
+    plan = {
+        "initial": digest(original),
+        "candidate": digest(candidate),
+        "suite": suite.suite_id,
+        "adapter": digest(project.binding),
+        "seed": secrets.randbits(53),
+        "level": SIGN_LEVEL,
+        "draws_per_sampler": DRAWS,
+        "supplement": "one_optional_on_identical_pilot_outputs",
+        "workloads": list(WORKLOADS),
+        "rule": "paired_sign_replication_no_regression",
+    }
+    save(folder / "plan.json", plan)
+    result = {"outcome": "held", "plan": digest(canonical_json(plan))}
+    prompt = {"goal": suite.goal, "contract": snap["contract"]}
+
+    def draft(name, instruction, validate):
+        data = prompt
+        if name == "oracle":
+            data = {
+                **prompt,
+                "unlabeled_inputs": [
+                    json.loads(c.specification)["input"] for c in suite.development
+                ],
+            }
+        return author(client, model, folder, name, instruction, data, validate)
+
+    def supplement(name, focus, pilot):
+        # Whether two outputs differ is symmetric. Neither outcomes nor
+        # grader labels can influence the generation of additional cases.
+        def differences(values):
+            a = answers(image, original, "solve", values)
+            b = answers(image, candidate, "solve", values)
+            return [
+                x
+                for x, l, r in zip(values, a, b, strict=True)
+                if canonical_json(l) != canonical_json(r)
+            ]
+
+        if differences(pilot):
+            return None
+        public = differences(
+            [json.loads(c.specification)["input"] for c in suite.development]
+        )
+        if not public:
+            return None
+        try:
+            reply, _ = ask(
+                client,
+                model,
+                folder / f"{name}-contrast.json",
+                SAMPLER + focus + CONTRAST,
+                {**prompt, "public_differences": public},
+                ("source",),
+            )
+            return source_text(reply["source"]).strip()
+        except InvalidResponse:
+            return None
+
+    def validate_oracle(code):
+        try:
+            check_controls(image, code, snap["controls"])
+        except ValueError:
+            raise ValueError(
+                "The executable failed a control. Return only Python defining "
+                "reference(data). Use a different algorithm derived from first "
+                "principles. For small inputs prefer literal step-by-step simulation "
+                "or exhaustive enumeration over shortcuts. At every step revisit "
+                "all eligible choices and changes to state, including simultaneous "
+                "events. Trace the public examples before returning code."
+            ) from None
+
+    try:
+        result["reason"] = "invalid_challenges"
+        spec = interface_spec(client, model, folder, suite.goal)
+        groups, invalid, supplemented = _workloads(
+            project, Random(plan["seed"]), spec, exposed, draft, supplement
+        )
+        values = [value for group in groups.values() for value in group]
+        result.update(
+            fresh=len(values),
+            sizes={name: len(g) for name, g in groups.items()},
+            invalid_inputs=invalid,
+            supplemented=supplemented,
+        )
+        if not all(groups.values()):
+            return result | {"reason": "insufficient_fresh_cases"}
+        result["reason"] = "invalid_oracle"
+        oracle, _ = draft("oracle", ORACLE, validate_oracle)
+        expected = _stable(image, project.binding, "reference", values)
+        independent = _stable(image, oracle, "reference", values)
+        save(
+            folder / "cases.json",
+            {"groups": groups, "expected": expected, "oracle": independent},
+        )
+        if any(
+            "error" in row or type_issue(spec, suite.goal, "output", row["answer"])
+            for row in expected + independent
+        ):
+            return result
+        result["reason"] = "unreliable_execution"
+        left = _stable(image, original, "solve", values)
+        right = _stable(image, candidate, "solve", values)
+        save(folder / "outputs.json", {"initial": left, "candidate": right})
+        if any("error" in row for row in right):
+            return result | {"reason": "candidate_error"}
+        wins = Counter()
+        losses = conflicts = 0
+        names = (name for name, group in groups.items() for _ in group)
+        for name, a, b, ref, other in zip(
+            names, left, right, expected, independent, strict=True
+        ):
+            if canonical_json(a) == canonical_json(b):
+                continue
+            # Count only a gain both judges establish. Either can veto a regression.
+            if canonical_json(ref) != canonical_json(other):
+                conflicts += 1
+                if matches(a, ref["answer"]) or matches(a, other["answer"]):
+                    return result | {"reason": "oracle_conflict"}
+                continue
+            delta = matches(b, ref["answer"]) - matches(a, ref["answer"])
+            wins[name] += delta > 0
+            losses += delta < 0
+        p = sign_probability(sum(wins.values()), losses)
+        result.update(gains=dict(wins), regressions=losses, conflicts=conflicts, p=p)
+        if losses:
+            return result | {"reason": "observed_regression"}
+        if p > SIGN_LEVEL or not all(wins[name] for name in groups):
+            return result | {"reason": "insufficient_support"}
+        return result | {"outcome": "confirmed", "reason": "replicated_gain"}
+    except DispatchError:
+        raise
+    except (ValueError, TypeError, SyntaxError) as exc:
+        save(folder / "failure.json", {"type": type(exc).__name__, "error": str(exc)})
+        return result

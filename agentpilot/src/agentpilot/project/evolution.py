@@ -6,23 +6,19 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from agentpilot.app.cli import run_batch
 from agentpilot.app.runtime_config import load_app_config
 from agentpilot.domain.common import canonical_json, require_text
 from agentpilot.evaluation.open_ended import Suite
 
 from .alternatives import alternatives, reassess
-from .author import NATIVE_VALUES, interface_issues, interface_spec, source_text
+from .author import interface_issues, interface_spec
 from .calibration import Calibration, Rejected
-from .checks import answers, check_controls, matches, measure
-from .environment import load_snapshot
-from .models import DispatchError, InvalidResponse, ask, provider, save
+from .checks import measure
+from .confirmation import confirm
+from .environment import load_snapshot, run_batch
+from .models import DispatchError, provider, save
 from .prepare import digest, prepare
 from .proposals import (
-    CORROBORATE,
-    PROMOTION,
-    SCOPED_PROMOTION,
-    SIMULATE,
     investigate,
     propose,
     reconcile,
@@ -78,7 +74,7 @@ class Project:
     def run_id(self):
         return "project-" + self.config.environment.settings["snapshot"][:12]
 
-    def fork(self, folder, source, binding, suite):
+    def fork(self, folder, source, binding, suite, *, screen_feedback=None):
         # New private Git seed, SQLite store, policy scope and frozen plan.
         folder.mkdir()
         program = folder / "initial.py"
@@ -92,6 +88,7 @@ class Project:
             output=folder / "project",
             model=self.model,
             _parent_snapshot=self.snapshot,
+            _screen_feedback=screen_feedback,
         )
         next_project = Project.read(payload["config"])
         if (
@@ -133,13 +130,10 @@ def _select(archive, scores, incumbent):
 
 
 @dataclass
-class SelectionReview:
-    """Guard the published program without changing admission or the archive."""
+class Selection:
+    """Pick a working seed. Only the terminal comparison can publish a change."""
 
-    client: object
-    model: str
-    root: Path
-    controls: list
+    fixed: bool = False
     trust: str = "hold"
     disputed: tuple[str, ...] = ()
 
@@ -158,9 +152,24 @@ class SelectionReview:
             if not self.disputed:
                 self.trust = "use"
 
+    def challenger(self, initial, best, scores, decisions):
+        """One nomination before confirmation. A tied edit earns no policy credit."""
+        if self.fixed or best != initial or self.trust != "use":
+            return best
+        for decision in reversed(decisions):
+            key = decision.get("compared_program")
+            if (
+                key
+                and key != initial
+                and decision.get("trust") == "use"
+                and scores.get(key) == scores[initial]
+            ):
+                return key
+        return best
+
     def select(self, archive, scores, incumbent, image, suite, record):
         ranked = _select(archive, scores, incumbent)
-        if self.client is None:
+        if self.fixed:
             return ranked
         record["trust"] = self.trust
         if self.disputed:
@@ -173,120 +182,17 @@ class SelectionReview:
             decision["reason"] = "The current ranking has not been cleared for use."
             return incumbent
 
-        # Compare observable changes without telling the reviewer the winner of
-        # the ranking, labels, scores, program identities or any private input.
-        keys = sorted((incumbent, ranked))
-        inputs = [json.loads(c.specification)["input"] for c in suite.development]
-        left, right = [answers(image, archive[k], "solve", inputs) for k in keys]
-        differences = [
-            {
-                "input": x,
-                "A": a,
-                "B": b,
-                **({"disputed": c.task_id in self.disputed} if self.disputed else {}),
-            }
-            for c, x, a, b in zip(suite.development, inputs, left, right, strict=True)
-            if canonical_json(a) != canonical_json(b)
-        ]
         if self.disputed:
-            # Remove the entire pair, including its hidden counterpart, only
-            # for this sensitivity check. The full ranking must also agree.
-            decision["reason"] = "No independent gain outside the disputed cases."
-            if not any(not d["disputed"] for d in differences):
-                return incumbent
+            # A gain must survive removing both halves of every disputed pair.
             check = {
-                k: _score(image, suite, archive[k], exclude=self.disputed) for k in keys
+                k: _score(image, suite, archive[k], exclude=self.disputed)
+                for k in (incumbent, ranked)
             }
-            if _select(keys, check, incumbent) != ranked:
+            if _select(check, check, incumbent) != ranked:
+                decision["reason"] = "No independent gain outside the disputed cases."
                 return incumbent
-        if not differences:
-            decision["outcome"] = "unchanged_public_behavior"
-            return ranked
-
-        # The same comparison cannot be retried for a more favorable verdict.
-        evidence = {"goal": suite.goal, "differences": differences}
-        key = digest(canonical_json(evidence))
-        decision["receipt"] = f"selection-{key}.json"
-        try:
-            reply, _ = ask(
-                self.client,
-                self.model,
-                self.root / decision["receipt"],
-                PROMOTION + SCOPED_PROMOTION if self.disputed else PROMOTION,
-                evidence,
-                ("winner", "reason"),
-            )
-        except InvalidResponse:
-            decision["reason"] = "No valid independent selection review."
-            return incumbent
-        decision["reason"] = reply["reason"].strip()
-        target = "A" if keys[0] == ranked else "B"
-        winner = reply["winner"].strip().upper()
-        if not decision["reason"] or winner not in ("A", "B", "HOLD"):
-            return incumbent
-        if winner == target or (
-            self.trust == "use"
-            and not self.disputed
-            and self.corroborate(image, evidence, target, key, decision)
-        ):
-            decision["outcome"] = "supported"
-            return ranked
-        return incumbent
-
-    def corroborate(self, image, evidence, target, key, decision):
-        """Resolve a disagreement once, only with new independently computed evidence."""
-        changes = evidence["differences"]
-        inputs = [d["input"] for d in changes]
-        check = {"simulation": f"simulation-{key}.json", "status": "unverified"}
-        decision["corroboration"] = check
-        try:
-            draft, _ = ask(
-                self.client,
-                self.model,
-                self.root / check["simulation"],
-                SIMULATE + "\n" + NATIVE_VALUES,
-                {"goal": evidence["goal"], "unlabeled_inputs": inputs},
-                ("source",),
-            )
-            source = source_text(draft["source"])
-            check_controls(image, source, self.controls)
-            results = answers(image, source, "reference", inputs)
-            public = {}
-            for i, (row, result) in enumerate(zip(changes, results, strict=True)):
-                if "answer" not in result or not matches(row[target], result["answer"]):
-                    check["status"] = "disagreed"
-                    return False
-                public[f"change_{i}"] = {
-                    "input": row["input"],
-                    "simulation": result,
-                    "alternative": row["B" if target == "A" else "A"],
-                }
-
-            # Withhold the ranking, first verdict, scores, controls and private data.
-            check["receipt"] = f"corroboration-{key}.json"
-            review, _ = ask(
-                self.client,
-                self.model,
-                self.root / check["receipt"],
-                CORROBORATE,
-                {"goal": evidence["goal"], "differences": public},
-                ("reason", "support"),
-            )
-        except DispatchError:
-            raise
-        except (ValueError, TypeError):
-            return False
-        check.update(
-            status="inconclusive",
-            support=review["support"].strip(),
-            reason=review["reason"].strip(),
-        )
-        if not check["reason"] or check["support"] not in public:
-            return False
-        check["status"] = "supported"
-        decision["initial_reason"] = decision["reason"]
-        decision["reason"] = check["reason"]
-        return True
+        decision["outcome"] = "provisional"
+        return ranked
 
 
 def _review(
@@ -461,6 +367,9 @@ def _execute(project, batch_id, rounds, archive, scores):
         key = digest(source)
         fate = data["outcome"]["admission_fate"]
         action.update(commit=child, program=key, admission=fate)
+        feedback = data["outcome"].get("estimator_identity", {}).get("feedback")
+        if feedback:
+            action["feedback"] = feedback
         public.append(
             {
                 "development_passes": [
@@ -521,7 +430,13 @@ def evolve(
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
     client = provider() if mode != "fixed" else None
     image = seed.snapshot["image"]
-    project = seed.fork(root / "v0", seed.source, seed.binding, seed.suite)
+    project = seed.fork(
+        root / "v0",
+        seed.source,
+        seed.binding,
+        seed.suite,
+        screen_feedback=mode != "fixed",
+    )
     best = digest(project.source)
     archive = {best: project.source}
     scores = {best: _score(image, project.suite, project.source)}
@@ -539,19 +454,49 @@ def evolve(
     history = []
     exposed = set()
     choices = {}
-    selection = SelectionReview(client, model, root, seed.snapshot["controls"])
+    selection = Selection(fixed=mode == "fixed")
 
     def checkpoint(status):
+        published = best if selection.fixed else report["initial"]
+        terminal = not selection.fixed and status in ("finished", "budget_exhausted")
+        challenger = best
+        if terminal:
+            challenger = selection.challenger(
+                published, best, scores, report["decisions"]
+            )
+            if challenger != best:
+                report["nomination"] = "proposer_comparison_on_tie"
+        if not selection.fixed:
+            report["candidate"] = challenger
+            (root / "candidate.py").write_bytes(archive[challenger].encode())
+        if terminal:
+            if challenger == published:
+                outcome = {"outcome": "unchanged", "reason": "no_challenger"}
+            elif selection.trust == "hold" and not selection.disputed:
+                outcome = {"outcome": "held", "reason": "unresolved_evaluator"}
+            else:
+                outcome = confirm(
+                    client,
+                    model,
+                    root / "confirmation",
+                    project,
+                    seed.source,
+                    archive[challenger],
+                    exposed,
+                )
+            report["confirmation"] = outcome
+            if outcome["outcome"] == "confirmed":
+                published = challenger
         report.update(
             status=status,
-            selected=best,
+            selected=published,
             scores=dict(scores),
             pairs=len(project.suite.tasks),
             suite=project.suite.suite_id,
             config=str(project.root / "runtime.toml"),
             program=str(root / "best.py"),
         )
-        (root / "best.py").write_bytes(archive[best].encode())
+        (root / "best.py").write_bytes(archive[published].encode())
         save(root / "evolution.json", report)
 
     checkpoint("running")
@@ -633,7 +578,11 @@ def evolve(
                         archive, scores, best, image, revision.suite, version
                     )
                     project = project.fork(
-                        root / name, archive[best], revision.binding, revision.suite
+                        root / name,
+                        archive[best],
+                        revision.binding,
+                        revision.suite,
+                        screen_feedback=True,
                     )
                     version.update(
                         run_id=project.run_id,

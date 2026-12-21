@@ -91,9 +91,9 @@ def main(argv: list[str] | None = None) -> int:
                 _load_env_file,
                 _result_payload,
                 _write_runtime_error,
-                run_batch,
             )
             from agentpilot.app.runtime_config import load_app_config
+            from agentpilot.project.environment import run_batch
             from agentpilot.project.prepare import prepare
 
             if arguments.execute != (arguments.rounds is not None) or (

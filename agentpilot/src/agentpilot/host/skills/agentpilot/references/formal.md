@@ -6,7 +6,7 @@ Keep the selected task, evaluator, worker/model settings and budget. Prefer the 
 
 Use the current agent to establish the objective from project evidence, find a suitable starting program and prepare a meaningful, comparable evaluation. Reuse a compatible adapter when present. Otherwise [write and verify the missing binding](adapters.md) in the current session. Wrap suitable existing commands, datasets and graders and keep the evaluator separate from the editable program.
 
-When a formal handoff is useful, generate the existing preparation prompt without another worker:
+For a new binding, follow [the project adapter guide](adapters.md) directly. For an existing Arena binding, the following command prepares the handoff with the current host.
 
 ```text
 uv run --project /checkout/agentpilot/integrations/arena --no-sync agentpilot-arena-prepare --goal "the actual task" --output /fresh/preparation

@@ -67,7 +67,8 @@ snapshot = "{identity}"
 
 
 def prepare(
-    *, goal, program, adapter, output, model, generate_missing=False, _parent_snapshot=None
+    *, goal, program, adapter, output, model, generate_missing=False, _parent_snapshot=None,
+    _screen_feedback=None,
 ):
     goal = require_text(goal, "goal")
     model = require_text(model, "model")
@@ -100,6 +101,7 @@ def prepare(
     )
     snapshot = {
         "image": image,
+        "screen_feedback": generated if _screen_feedback is None else _screen_feedback,
         "evaluation_origin": "generated" if generated else "supplied",
         "revision": revision,
         "adapter_sha256": digest(binding),

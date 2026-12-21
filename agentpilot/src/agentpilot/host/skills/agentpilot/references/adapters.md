@@ -24,6 +24,7 @@ Write the two files yourself using normal editing tools. Reuse matching files un
   `(dimension, development_input, comparison_input)`. Use at least two pairs.
   Cover each requirement and plausible interactions. Pick the count from the coverage
   needed. Vary concrete inputs within every pair and across the suite.
+  Reuse a dimension for variants of the same failure mechanism.
 * `controls()` returns triples `(input, known_correct_output, plausible_wrong_output)`.
   Work these out independently. Include a realistic regression. Use native JSON values
   with string keys, deterministic ordering and finite numbers. Avoid external state.
@@ -81,15 +82,23 @@ observations. A verified extension can
 retest an earlier positive but inconclusive gain under the original admission
 rule. Check the version's `reassessment` separately from the original action.
 Read `review-*/observations.json` and the `trust` decisions in `evolution.json`.
-A global hold preserves the selected program while research continues. For a
-localized hold, selection requires a lead outside the disputed pairs as well
-as an independent review of the public differences. Check the
-`selection` evidence for a higher-ranked candidate that was held back. A blind
-comparison of changed public outputs can also retain the incumbent. If a
-trusted ranking conflicts with this review, inspect `selection.corroboration`.
-It can support a replacement only after independent execution reproduces
-all public changes and another blind reviewer cites a verified example.
-Verify both programs on independent inputs when the evidence is disputed.
+A global hold preserves the incumbent. A localized hold requires a lead
+outside the disputed pairs. Inspect `actions[].feedback` for open-mode
+comparisons. A weak, tied or conflicting result can produce `skip` even
+when a candidate enters the archive. Preserve the distinction between a
+measured attempt and directional policy credit.
+
+Open modes record the provisional choice in `candidate.py`. One trusted,
+admitted tie nominated through the proposer's comparisons can challenge
+the original when it still leads. Only `best.py` is the delivery.
+Open modes can make paid terminal calls to generate two fresh workloads,
+an optional supplemental sampler for each, an interface check and an
+independent reference. Check `confirmation` in
+`evolution.json` and the private `confirmation/` receipts. A change needs
+replicated gains, sufficient paired evidence and no observed regression.
+Never feed terminal cases or results into the same optimization, repeat the
+check for a preferred outcome or promote the exploratory file on a hold.
+Fixed mode skips this step. Preserve the existing Arena protocol for Arena.
 Treat predicted relationships as hypotheses. Check the original goal before
 trusting a correction, especially when both implementations originally agreed.
 An accepted decision's `shared_errors` counts such public corrections. A program

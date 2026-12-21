@@ -33,7 +33,8 @@ Define these functions in the 'source' field using these exact names:
   Track interactions between requirements, especially collisions and boundary conditions.
   Only test behavior defined by the user or logically implied by the contract.
 - development(): return a list of (dimension_string, input) PAIRS. One realistic input
-  per pair. Allocate the number of pairs by coverage and the user's priorities. Use at
+  per pair. Allocate the number of pairs by coverage and the user's priorities.
+  Reuse one dimension name for variants of the same underlying failure family. Use at
   least two distinct inputs. Prefer cases that reveal different plausible mistakes,
   including interactions across requirements. Keep each failure interpretable. Stop
   adding cases once further variations give no new evidence. Check the domain and
@@ -109,8 +110,9 @@ unspecified or ambiguous type use "any" with an empty quote."""
 
 CONTROLS = """Independently solve the two supplied inputs according to the user goal
 and contract. For each, give a correct JSON output and a plausible wrong JSON output
-representing a real regression. Encode each complete output as a JSON string in the
-matching field. Compute the returned output value for each input. Never echo
+representing a real regression. For fields listed in text_fields, return the literal
+string itself without surrounding quotes. For every other field encode the entire
+output as a JSON string. Compute the returned output value for each input. Never echo
 the input object. Each wrong output must differ from the corresponding correct output.
 The fields correct_0 and wrong_0 refer to inputs[0], and correct_1 and
 wrong_1 to inputs[1]. Return no code. Recheck the calculation if a check failed."""
@@ -142,8 +144,14 @@ Each input must differ from all development inputs and all other comparison inpu
 For unique edge cases such as empty input, build a small complete nonempty example.
 Do not output a fragment, placeholder or delimiter. Check every field, nested
 constraint and termination condition. On a retry use the public examples as a
-guide to the grammar and change the scenario. Respect the original user request
-even if an example is misleading. Do not include any test labels."""
+guide to the grammar. Choose fresh non-obvious values and a different surrounding
+context. Preserve the structure of the entire input, including required wrappers.
+If a second example seems impossible, exercise the same requirement through a
+different interaction or its nearest legal boundary. Respect the user request
+even if an example is misleading. Do not include any test labels.
+Each development entry has a dimension and an input. If input is an object,
+return the entire object encoded as JSON, even if one field contains text.
+Only keys explicitly listed in text_fields can return unencoded strings."""
 
 PROGRAM = f"""Write a complete, useful initial Python 3.12 standard-library implementation
 of the user's goal following the public contract. Define solve(data) returning a JSON value.
@@ -253,41 +261,52 @@ def interface_spec(client, model, folder, goal, *, proposed_inputs=()):
     return spec
 
 
-def interface_issues(image, spec, goal, values, results):
-    """Check both splits locally. A rejected input must cite a real user clause."""
+def type_issue(spec, goal, side, example):
+    required = spec[side + "_type"].strip().lower()
+    quote = spec[side + "_quote"].strip()
+    if required != "any" and _grounded(spec, side, goal):
+        actual = _JSON_TYPES[type(example)]
+        if actual != required:
+            return (
+                f"Interface conflict with {quote!r}. The top-level {side} must be "
+                f"{required}, observed {actual}. Correct the contract, inputs and reference together."
+            )
+    return None
+
+
+def input_issues(image, spec, goal, values, *, strict=False):
+    """Separate cited input violations from a broken precondition checker."""
     source = source_text(spec["input_check"].strip())
     checks = (
         answers(image, source, "violation", values)
         if source
         else [{"answer": None}] * len(values)
     )
-
-    def type_issue(side, example):
-        required = spec[side + "_type"].strip().lower()
-        quote = spec[side + "_quote"].strip()
-        if required != "any" and _grounded(spec, side, goal):
-            actual = _JSON_TYPES[type(example)]
-            if actual != required:
-                return (
-                    f"Interface conflict with {quote!r}. The top-level {side} must be "
-                    f"{required}, observed {actual}. Correct the contract, inputs and reference together."
-                )
-        return None
-
-    for value, result, check in zip(values, results, checks, strict=True):
-        # Report the specific boundary mismatch first so the author can fix
-        # the representation even if the precondition checker also rejected it.
+    for value, check in zip(values, checks, strict=True):
         clause = check.get("answer")
-        if issue := type_issue("input", value):
+        if issue := type_issue(spec, goal, "input", value):
             yield issue
         elif "error" in check:
-            yield "The independent input check could not evaluate this example."
+            issue = "The independent input check could not evaluate this example."
+            if strict:
+                raise ValueError(issue)
+            yield issue
         elif isinstance(clause, str) and clause.strip() and clause in goal:
             yield f"Input violates the precondition {clause!r}."
+        else:
+            yield None
+
+
+def interface_issues(image, spec, goal, values, results):
+    """Check both splits locally. A rejected input must cite a real user clause."""
+    issues = input_issues(image, spec, goal, values)
+    for issue, result in zip(issues, results, strict=True):
+        if issue:
+            yield issue
         elif "error" in result:
             yield "Invalid input for contract: " + result["error"]
         else:
-            yield type_issue("output", result["answer"])
+            yield type_issue(spec, goal, "output", result["answer"])
 
 
 def review_interface(client, model, folder, goal, dev, results, *, image):
@@ -310,8 +329,17 @@ def independent_controls(image, goal, source, contract, dev, results, folder, mo
         (i for i in ranked if canonical_json(results[i]) != canonical_json(results[first])),
         ranked[1],
     )
-    inputs = [dev[i][1] for i in sorted((first, second))]
+    indices = sorted((first, second))
+    inputs = [dev[i][1] for i in indices]
     request = {"goal": goal, "contract": contract, "inputs": inputs}
+    text_fields = [
+        f"{kind}_{index}"
+        for index, i in enumerate(indices)
+        if isinstance(results[i]["answer"], str)
+        for kind in ("correct", "wrong")
+    ]
+    if text_fields:
+        request["text_fields"] = text_fields
     for attempt in range(3):
         path = folder / f"controls-{attempt}.json"
         try:
@@ -323,12 +351,22 @@ def independent_controls(image, goal, source, contract, dev, results, folder, mo
                 request,
                 ("correct_0", "wrong_0", "correct_1", "wrong_1"),
             )
+            decoded = {
+                key: value if key in text_fields else json.loads(value)
+                for key, value in reply.items()
+            }
             controls = [
-                [x, json.loads(reply[f"correct_{i}"]), json.loads(reply[f"wrong_{i}"])]
+                [x, decoded[f"correct_{i}"], decoded[f"wrong_{i}"]]
                 for i, x in enumerate(inputs)
             ]
-            if any(canonical_json(y) == canonical_json(w) for _, y, w in controls):
-                raise InvalidResponse("A positive and negative answer were identical. Solve again.", cost)
+            # A stale answer from a different input is a concrete negative
+            # control. Both positives still have to pass independent checks.
+            for i, (_, answer, wrong) in enumerate(controls):
+                if canonical_json(answer) == canonical_json(wrong):
+                    stale = controls[1 - i][1]
+                    if canonical_json(stale) == canonical_json(answer):
+                        raise InvalidResponse("Choose contrasting negative controls.", cost)
+                    controls[i][2] = stale
             check_controls(image, source, controls)
             return source, controls
         except (InvalidResponse, json.JSONDecodeError) as exc:
@@ -449,7 +487,9 @@ def comparison_request(examples):
     # The response schema already encodes every field as a string. A second
     # decoding would turn valid text such as "123" or "null" into other types.
     return {
-        "development": examples,
+        "development": {
+            key: {"dimension": name, "input": value} for key, (name, value) in examples.items()
+        },
         "text_fields": [k for k, (_, x) in examples.items() if isinstance(x, str)],
     }
 
@@ -494,7 +534,10 @@ def pair_cases(image, goal, base, contract, dev, folder, model, client, *, spec=
                 errors[key] = "Return the JSON-encoded input as a string."
                 continue
             if encoded in seen:
-                errors[key] = "Repeated input. Use a different boundary or combination."
+                errors[key] = (
+                    "Repeated input. Change the concrete values throughout, including "
+                    "all linked identifiers, and exercise the rule in a new context."
+                )
                 continue
             seen.add(encoded)
             proposals[key] = value

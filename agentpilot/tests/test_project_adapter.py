@@ -158,7 +158,7 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(prompts[1], {"goal": GOAL})
         self.assertEqual(prompts[2], {"goal": GOAL, "contract": CONTRACT, "inputs": [["one", "one"], []]})
         self.assertNotIn("private", str(prompts[3]))
-        self.assertEqual(prompts[5]["development"], {"case_1": ["empty", []]})
+        self.assertEqual(prompts[5]["development"], {"case_1": {"dimension": "empty", "input": []}})
         self.assertEqual(prompts[6], {"goal": GOAL, "contract": CONTRACT})
         _, _, suite = load_snapshot(load_app_config(report["config"]))
         self.assertIn("private", suite.tasks[1].validation)
