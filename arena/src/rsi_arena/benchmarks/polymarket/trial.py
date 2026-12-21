@@ -1,7 +1,6 @@
 """One isolated forecast. Only the operator grades the submitted direction."""
 
 import asyncio
-import hashlib
 import json
 import subprocess
 import time
@@ -20,8 +19,8 @@ from rsi_arena.benchmarks.harbor_runtime.trial_files import (
     read_bounded_trial_file,
 )
 from rsi_arena.development import DevelopmentArtifact, DevelopmentExecution
+from rsi_arena.open_learning import SOLVER_TRACE_NAME, artifact_manifest
 
-SOLVER_TRACE_NAME = "solver-trace.jsonl"
 PROMPT = """Forecast the binary market in /market.json as of its stated cutoff. Use only the frozen news for factual evidence. Search with python /news/news.py search 'query' and read an article with python /news/news.py fetch DOC_ID. Write /app/prediction.json with prediction ("Yes" or "No"), rationale (a string), and citations (an array of integer doc_ids)."""
 
 
@@ -35,27 +34,6 @@ def summarize(rows):
         "n_inconclusive": len(rows) - len(scores),
         "coverage": len(scores) / len(rows),
     }
-
-
-def _manifest(expected, artifacts):
-    actual = {item.path: item.content for item in artifacts}
-    files = []
-    for path, media in expected.items():
-        data = actual.get(path)
-        files.append(
-            {
-                "path": path,
-                "media_type": media,
-                "expected": True,
-                "status": "available" if data is not None else "missing",
-                "size_bytes": len(data) if data is not None else None,
-                "sha256": hashlib.sha256(data).hexdigest()
-                if data is not None
-                else None,
-                "reason": None if data is not None else "missing",
-            }
-        )
-    return json.dumps({"schema": "solver-artifacts-v1", "files": files}).encode()
 
 
 def run_trial(site, candidate, task_id, root):
@@ -153,7 +131,11 @@ def run_trial(site, candidate, task_id, root):
         "score/result.json": "application/json",
         SOLVER_TRACE_NAME: "application/x-ndjson",
     }
-    public.append(DevelopmentArtifact("manifest.json", _manifest(expected, public)))
+    public.append(
+        DevelopmentArtifact(
+            "manifest.json", json.dumps(artifact_manifest(expected, public)).encode()
+        )
+    )
     return DevelopmentExecution(
         outcome=outcome,
         result=result,

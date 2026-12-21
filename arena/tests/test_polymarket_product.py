@@ -180,8 +180,9 @@ def test_model_metadata_cannot_expose_auth_or_override_relay(field):
         production.solver_model(runtime, "model")
 
 
+@pytest.mark.parametrize("learning", [False, True])
 def test_prepare_launch_and_resume_without_exposing_held_out(
-    release, tmp_path, monkeypatch
+    release, tmp_path, monkeypatch, learning
 ):
     import runpy
     import shutil
@@ -226,7 +227,7 @@ def test_prepare_launch_and_resume_without_exposing_held_out(
         path.write_text(
             json.dumps({**json.loads(path.read_bytes()), "condition_id": "other"})
         )
-    prepare(runtime, [TASK], ["pm-2"], "mock", config)
+    prepare(runtime, [TASK], ["pm-2"], "mock", config, open_learning=learning)
     assert "pm-2" not in config.read_text()
     monkeypatch.setenv("ARENA_TEST_CREDENTIAL", "private-provider-secret")
     seed = tmp_path / "seed"
@@ -260,15 +261,55 @@ def test_prepare_launch_and_resume_without_exposing_held_out(
 
     monkeypatch.setattr(trial, "invoke_pi", simulate)
     run = tmp_path / "run"
-    completed = launch_command(
-        load_experiment_toml(config),
-        run_root=run,
-        workspace_root=seed,
-        capture_output=True,
-        text=True,
-    )
-    assert completed.returncode == 0, (completed.stdout, completed.stderr)
-    assert json.loads(completed.stdout)["state"] == "TERMINAL"
+    if learning:
+        from rsi_arena.baseline_dispatch import launch_baseline
+
+        if not shutil.which("bwrap"):
+            pytest.skip("requires bubblewrap")
+        judge = tmp_path / "judge"
+        judge.write_text(
+            """#!/usr/bin/env python3
+import json, os, subprocess, sys
+from pathlib import Path
+assert "ARENA_TEST_CREDENTIAL" not in os.environ
+manifest = Path(json.loads(sys.argv[-1].splitlines()[-1])["polymarket"])
+assert json.loads(manifest.read_bytes())["task_ids"] == ["pm-1"]
+Path("example.js").write_text("console.log('revised')")
+receipt = json.loads(subprocess.check_output(
+    ["rsi-arena", "run", "polymarket", "pm-1", "--request-key", "one", "--json"]
+))
+assert receipt["result"]["score"] == 1
+assert (Path(receipt["evidence_path"]) / receipt["manifest_path"]).is_file()
+subprocess.run(["rsi-arena", "finish", receipt["candidate_version"]], capture_output=True, check=True)
+print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 5, "output_tokens": 3}}))
+"""
+        )
+        judge.chmod(0o755)
+        source = load_experiment_toml(config)
+        source["baseline"]["config"].update(
+            cli_path=str(judge), max_resumes=0, sandbox_network="offline"
+        )
+        source["arena"]["held_out_submission"] = "auto"
+        result = launch_baseline("codex", source, run_root=run, workspace_root=seed)
+        assert result.stop_reason == "judge_finish"
+        summary = json.loads(
+            (run / "held-out-evaluation/roster-report.json").read_bytes()
+        )
+        assert (
+            summary["suites"][0]["candidates"][0]["score_vector"][0]["paired_coverage"]
+            == 1
+        )
+        assert "Private held-out question" not in json.dumps(summary)
+    else:
+        completed = launch_command(
+            load_experiment_toml(config),
+            run_root=run,
+            workspace_root=seed,
+            capture_output=True,
+            text=True,
+        )
+        assert completed.returncode == 0, (completed.stdout, completed.stderr)
+        assert json.loads(completed.stdout)["state"] == "TERMINAL"
     assert "private-provider-secret" not in (run / "experiment.json").read_text()
     experiment = read_experiment(run)
     with closing(compose_resumed_generic_run(experiment, run_root=run)) as resumed:

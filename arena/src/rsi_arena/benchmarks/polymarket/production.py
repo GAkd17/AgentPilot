@@ -97,18 +97,21 @@ class ForecastTasks:
         for task_id in task_ids:
             self.check(task_id)
         candidate = self.gateway.materialize(stable_code_view)
-        self.gateway.validate(candidate)
+        try:
+            self.gateway.validate(candidate)
 
-        def forecast(task_id):
-            root = self.root / development_evaluation_id / task_id
-            return run_trial(self.package, candidate, task_id, root)
+            def forecast(task_id):
+                root = self.root / development_evaluation_id / task_id
+                return run_trial(self.package, candidate, task_id, root)
 
-        if len(task_ids) == 1:
-            return forecast(task_ids[0])
-        with ThreadPoolExecutor(
-            max_workers=min(self.concurrency, len(task_ids))
-        ) as pool:
-            trials = list(pool.map(forecast, task_ids))
+            if len(task_ids) == 1:
+                return forecast(task_ids[0])
+            with ThreadPoolExecutor(
+                max_workers=min(self.concurrency, len(task_ids))
+            ) as pool:
+                trials = list(pool.map(forecast, task_ids))
+        finally:
+            self.gateway.release(candidate)
         rows = [dict(trial.result) for trial in trials]
         result = {**summarize(rows), "task_results": rows}
         return DevelopmentExecution(

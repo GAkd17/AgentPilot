@@ -3,8 +3,8 @@
 Arena asks Pi to predict a resolved binary market as of a fixed UTC cutoff.
 The solver runs in a network-disabled Docker container. It sees the public
 market brief and a frozen, searchable archive. The host keeps the official
-resolution for scoring. This workflow uses the generic Arena launcher and
-does not place trades or require a wallet.
+resolution for scoring. You can run a development batch or let a Codex Judge improve Pi.
+Neither workflow places trades or requires a wallet.
 
 A correct direction earns 1. An incorrect, missing or invalid prediction
 after a completed run earns 0. A failed or interrupted run is inconclusive.
@@ -179,6 +179,30 @@ Each task has its forecast, score, provenance, solver trace and artifact manifes
 Multi-task publications place these artifacts under the task ID. A rerun with
 `launch --resume` checks the frozen runtime and re-executes the command.
 Use a fresh run root to evaluate a different candidate.
+
+## Open Learning with Pi
+
+To let Codex inspect training questions and improve the solver, use the same
+frozen release with a fresh configuration and run directory. This option writes
+a Codex campaign cell and enables the [Open Learning profile](open-learning-codex.md).
+Configure the Judge's authentication in the generated `[baseline.config]` before
+launching. For example, add `auth_file = "~/.codex/auth.json"` for native Codex.
+The solver uses the separate provider settings in the runtime JSON.
+
+```sh
+python arena/examples/polymarket_prepare.py --runtime-file "$RUNTIME_JSON" \
+  --development pm-1001 pm-1002 --held-out pm-1003 \
+  --model my-model --open-learning --output runs/learning.toml
+# Configure the Judge in runs/learning.toml before launch.
+rsi-arena baseline launch --baseline codex --experiment-toml runs/learning.toml \
+  --workspace-root "$PI_SEED" --run-root runs/learning
+rsi-arena held-out --run-root runs/learning --json
+rsi-arena export-candidate --run-root runs/learning --output runs/winner
+```
+
+The held-out command compares the seed with the selected version on the same
+private questions. The following review workflow is for the original batch run.
+
 
 ## Review and replay
 
