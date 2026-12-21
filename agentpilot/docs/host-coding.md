@@ -334,7 +334,10 @@ IDs. Unknown IDs keep a global hold. With a localized dispute a change must
 also lead after removing the complete disputed pairs. This sensitivity check
 leaves the actual suite unchanged. Admitted alternatives remain available for
 later ranking. A verified repair resolves a localized dispute only where it
-changes the public target. The host uses measured differences to select a
+changes the public target. A malformed task or repair request with an explicit
+`use` leaves the previous ranking decision intact. It cannot clear an earlier
+hold. See `preserve_trust` on rejected requests. An invalid trust declaration
+still triggers a global hold. The host uses measured differences to select a
 working seed without asking a model to vote on the two programs.
 
 **Learning.** Newly prepared generated evaluations and open-mode versions

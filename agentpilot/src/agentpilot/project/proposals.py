@@ -684,6 +684,43 @@ def _resolve_probes(encoded, action, trials, development):
     ), ()
 
 
+class InvalidExtension(ValueError):
+    """The proposer trusts the ranking but the requested probes are invalid."""
+
+
+def _requested_probes(client, model, folder, goal, reply, action, trials, development):
+    choices = {k: _trial_probe(t) for k, t in trials.items()}
+    if action == "repair_evaluator":
+        choices.update({k: {"input": d["input"]} for k, d in development.items()})
+    try:
+        resolved, audit = _resolve_probes(reply["probes"], action, trials, development)
+    except (ValueError, TypeError):
+        # Preserve a valid diagnosis even when IDs or the requested shape
+        # were wrong. Never infer a missing label or authorize another action.
+        if not choices or action in ("finish", "continue_program_rsi"):
+            raise
+        selection, _ = ask(
+            client,
+            model,
+            folder / "restate.json",
+            RESTATE,
+            {
+                "goal": goal,
+                "action": action,
+                "reason": reply["reason"],
+                "choices": choices,
+            },
+            ("ids",),
+        )
+        ids = json.loads(selection["ids"], strict=False)
+        if not isinstance(ids, list) or any(
+            not isinstance(k, str) or k not in choices for k in ids
+        ):
+            raise ValueError("expected public input IDs")
+        resolved, audit = _resolve_probes(selection["ids"], action, trials, development)
+    return resolved, audit
+
+
 def propose(
     client,
     model,
@@ -747,35 +784,17 @@ def propose(
         action = "add_tasks"
     if action not in allowed:
         raise ValueError("invalid action for the selected scope")
-    choices = {k: _trial_probe(t) for k, t in trials.items()}
-    if action == "repair_evaluator":
-        choices.update({k: {"input": d["input"]} for k, d in development.items()})
+    reason = require_text(reply["reason"], "reason")
     try:
-        resolved, audit = _resolve_probes(reply["probes"], action, trials, development)
-    except (ValueError, TypeError):
-        # Preserve a valid diagnosis even when IDs or the requested shape
-        # were wrong. Never infer a missing label or authorize another action.
-        if not choices or action in ("finish", "continue_program_rsi"):
-            raise
-        selection, _ = ask(
-            client,
-            model,
-            folder / "restate.json",
-            RESTATE,
-            {
-                "goal": goal,
-                "action": action,
-                "reason": reply["reason"],
-                "choices": choices,
-            },
-            ("ids",),
+        resolved, audit = _requested_probes(
+            client, model, folder, goal, reply, action, trials, development
         )
-        ids = json.loads(selection["ids"], strict=False)
-        if not isinstance(ids, list) or any(
-            not isinstance(k, str) or k not in choices for k in ids
-        ):
-            raise ValueError("expected public input IDs")
-        resolved, audit = _resolve_probes(selection["ids"], action, trials, development)
+    except DispatchError:
+        raise
+    except (ValueError, TypeError) as exc:
+        if trust == "use" and action in ("add_tasks", "repair_evaluator"):
+            raise InvalidExtension(str(exc)) from exc
+        raise
 
     # Only verbatim user text may travel from the diagnosis to an independent
     # author. Never forward a proposed correction or the proposer's reasoning.
@@ -797,7 +816,7 @@ def propose(
         clause = (experiment or {}).get("requirement", "")
     return Proposal(
         action,
-        require_text(reply["reason"], "reason"),
+        reason,
         resolved,
         clause if clause in goal else "",
         audit,

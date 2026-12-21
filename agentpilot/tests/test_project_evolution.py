@@ -945,6 +945,34 @@ class EvolutionTests(unittest.TestCase):
         )
         self.assertEqual(out["batches"][-1]["trust"], "hold")
 
+    def test_invalid_extension_preserves_trust_but_can_never_release_a_hold(self):
+        config = self.seed(GOOD)
+        for first, second, expected in (
+            ("use", "use", "use"),
+            ("hold", "use", "hold"),
+            ("use", "hold", "hold"),
+            ("use", "unknown", "hold"),
+        ):
+            with self.subTest(first=first, second=second):
+                self.client.complete.side_effect = [
+                    plan("continue_program_rsi", trust=first),
+                    plan("add_tasks", trust=second),
+                ]
+                with patch.object(evolution, "run_batch", return_value=self.batch()):
+                    result = evolution.evolve(
+                        config=config,
+                        output=self.root / (first + "-" + second),
+                        mode="both",
+                        batches=2,
+                        reviews=1,
+                    )
+                rejected = result["decisions"][-1]
+                self.assertEqual(rejected["status"], "rejected")
+                self.assertEqual(rejected.get("preserve_trust", False), second == "use")
+                self.assertEqual(result["batches"][-1]["trust"], expected)
+                self.assertEqual(result["initial_suite"], result["suite"])
+                self.assertEqual(result["versions"], [])
+
     def test_malformed_probe_recovery_can_only_select_public_ids(self):
         ctx = self.context(GOOD, MIXED)
         dev = checks.measure("image", GOOD, ctx.suite.development)

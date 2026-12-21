@@ -19,6 +19,7 @@ from .environment import load_snapshot, run_batch
 from .models import DispatchError, provider, save
 from .prepare import digest, prepare
 from .proposals import (
+    InvalidExtension,
     investigate,
     propose,
     reconcile,
@@ -140,6 +141,10 @@ class Selection:
     def update(self, decision, prior, revision):
         # Invalid decisions cannot lift a hold. A verified replacement resolves
         # a localized dispute only where it actually changed the public answer.
+        # A rejected extension with an explicit use decision cannot revoke
+        # existing trust or lift an earlier hold. The suite did not change.
+        if decision.get("preserve_trust"):
+            return
         self.trust = decision.get("trust", "hold")
         self.disputed = decision.get("disputed", ())
         if revision and revision.evaluator_changed:
@@ -324,6 +329,8 @@ def _review(
     except Rejected as exc:
         return decision | {"status": "rejected", "feedback": str(exc)}, None
     except (ValueError, SyntaxError, TypeError) as exc:
+        if isinstance(exc, InvalidExtension):
+            decision["preserve_trust"] = True
         # Private examples and control details must never enter the next prompt.
         save(folder / "failure.json", {"type": type(exc).__name__, "error": str(exc)})
         return decision | {
