@@ -275,6 +275,12 @@ def _review(
             )
             decision["search_differences"] = len(experiment.get("search", ()))
         context.simulate(experiment)
+        if not compared and experiment.get("simulate") and context.simulation:
+            search_differences(
+                client, model, folder, project, source, context.simulation,
+                experiment, exposed, simulation=True,
+            )
+            decision["search_differences"] = len(experiment.get("search", ()))
         reconcile(
             client,
             model,

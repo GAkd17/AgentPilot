@@ -156,8 +156,10 @@ class ConfirmationTests(unittest.TestCase):
         reconstruction=None,
         assessment=None,
         invariant="",
+        reconsideration=None,
         exposed=(),
         supplement="",
+        refinement="",
     ):
         primary = iter(
             [
@@ -171,8 +173,18 @@ class ConfirmationTests(unittest.TestCase):
 
         def complete(request):
             data = json.loads(request.prompt)
+            if confirmation.REFINE_CONTRAST in request.system:
+                if isinstance(refinement, Exception):
+                    raise refinement
+                if isinstance(refinement, tuple):
+                    return receipt({"source": next(refinements)})
+                return receipt({"source": refinement})
             if "public_differences" in data:
                 return receipt({"source": supplement})
+            if "requirement" in data and "unlabeled_inputs" in data:
+                return receipt({"source": reconsideration})
+            if set(data) == {"goal", "input"}:
+                return receipt({"verified_output": assessment.get("verified_output", "1")})
             if "cases" in data:
                 if "invariant" in request.response_schema["properties"]:
                     return receipt({
@@ -182,15 +194,17 @@ class ConfirmationTests(unittest.TestCase):
                     })
                 if isinstance(assessment, Exception):
                     raise assessment
-                return receipt({
+                response = {
                     "witness": '["z","z"]',
                     "requirement": "unique words",
                     "finding": "The repeated word contributes exactly once.",
                     "verified_output": "1",
                     **assessment,
-                })
+                }
+                return receipt({k: response[k] for k in request.response_schema["properties"]})
             return next(primary)
 
+        refinements = iter(refinement) if isinstance(refinement, tuple) else None
         self.client.complete.side_effect = complete
         return confirmation.confirm(
             self.client,
@@ -295,6 +309,93 @@ class ConfirmationTests(unittest.TestCase):
         prompts = [json.loads(call.args[0].prompt) for call in self.client.complete.call_args_list]
         self.assertEqual([p["public_differences"] for p in prompts if "public_differences" in p], [[trial]])
         self.assertEqual(set(prompts[-1]), {"goal", "unlabeled_inputs", "input_type", "output_type"})
+
+    def test_refine_a_tied_supplement_only_once_without_extra_draws(self):
+        first = "def generate(seed): return ['extra'+str(seed)]"
+        corrected = "def vary(data, seed): data.append(str(seed)); return data"
+        result = self.compare(
+            "['u'+str(seed)]", "['v'+str(seed)] * 2",
+            supplement=first, refinement=corrected,
+        )
+        self.assertEqual(result["outcome"], "confirmed")
+        self.assertEqual(result["contrasts"], {"ordinary": ["inconclusive", "distinguished"]})
+        self.assertEqual(result["sizes"]["ordinary"], 2 * confirmation.DRAWS)
+        self.assertEqual(result["gains"]["ordinary"], confirmation.DRAWS)
+        self.assertEqual(result["support"], 1 + confirmation.DRAWS)
+        prompts = [json.loads(c.args[0].prompt) for c in self.client.complete.call_args_list]
+        first_request, repair = [p for p in prompts if "public_differences" in p]
+        self.assertEqual(first_request, repair)
+        self.assertEqual(repair, {
+            "goal": GOAL, "contract": CONTRACT, "public_differences": [["one", "one"]],
+        })
+        self.assertEqual(len(prompts), 6)
+
+    def test_variants_of_one_public_input_are_one_win_even_across_workloads(self):
+        result = self.compare(
+            "['u'+str(seed)]", "['v'+str(seed)]",
+            supplement="def generate(seed): return ['one','one']",
+            refinement=(
+                "def vary(data, seed): return data + ['a'+str(seed)]",
+                "def vary(data, seed): return data + ['b'+str(seed)]",
+            ),
+        )
+        self.assertEqual(result["gains"], dict.fromkeys(("ordinary", "stress"), confirmation.DRAWS))
+        self.assertEqual(result["support"], 1)
+        self.assertEqual(result["p"], 0.5)
+        self.assertEqual(result["reason"], "insufficient_support")
+        cases = json.loads((self.root / "confirmation/cases.json").read_text())
+        self.assertEqual(set(cases["origins"].values()), {digest('["one","one"]')})
+
+    def test_revision_can_use_fresh_experiments_but_preserves_all_regressions(self):
+        public = [[str(i), str(i)] for i in range(5)]
+        result = self.compare(
+            "['u'+str(seed)]", "['v'+str(seed)] * 2",
+            initial="def solve(data): return len(set(data)) if 'bad' in data else len(data)",
+            candidate="def solve(data): return len(data) if 'bad' in data else len(set(data))",
+            exposed=map(canonical_json, public + [["x", "x"], ["b", "a", "b"], ["one", "one"]]),
+            supplement="def generate(seed): return ['extra'+str(seed)]",
+            refinement="def vary(data, seed): return data + [str(seed)] + (['bad'] if seed%2 else [])",
+        )
+        self.assertEqual(result["reason"], "observed_regression")
+        self.assertGreater(result["regressions"], 0)
+        first, revised = [
+            json.loads(c.args[0].prompt)["public_differences"]
+            for c in self.client.complete.call_args_list if "public_differences" in c.args[0].prompt
+        ]
+        self.assertEqual(first, [["one", "one"]])
+        self.assertEqual(revised, first + public)
+
+    def test_refinement_keeps_the_original_when_no_better_sampler_is_found(self):
+        result = self.compare(
+            "['u'+str(seed)]", "['v'+str(seed)] * 2",
+            supplement="def generate(seed): return ['extra'+str(seed)]",
+            refinement="def vary(data, seed): return ['test'+str(seed)]",
+        )
+        self.assertEqual(result["contrasts"]["ordinary"], ["inconclusive", "inconclusive"])
+        self.assertEqual(result["outcome"], "held")
+        ordinary = json.loads((self.root / "confirmation/cases.json").read_text())["groups"]["ordinary"]
+        self.assertTrue(any(x[0].startswith("extra") for x in ordinary))
+        self.assertFalse(any(x[0].startswith("test") for x in ordinary))
+
+    def test_repeating_public_disagreement_is_not_a_fresh_contrast(self):
+        result = self.compare(
+            "['u'+str(seed)]", "['v'+str(seed)] * 2",
+            supplement="def generate(seed): return ['one','one']",
+            refinement="def vary(data, seed): return ['v0','v0'] if seed>=16 else ['new'+str(seed)]*2",
+        )
+        self.assertEqual(result["contrasts"]["ordinary"], ["inconclusive", "distinguished"])
+        self.assertEqual(result["reason"], "insufficient_support")
+        self.assertEqual(result["sizes"]["ordinary"], confirmation.DRAWS)
+
+    def test_refinement_never_retries_an_ambiguous_dispatch(self):
+        with self.assertRaises(DispatchError):
+            self.compare(
+                "['u'+str(seed)]", "['v'+str(seed)] * 2",
+                supplement="def generate(seed): return ['same']",
+                refinement=DispatchError("pending"),
+            )
+        self.assertEqual(self.client.complete.call_count, 4)
+        self.assertFalse((self.root / "confirmation/cases.json").exists())
 
     def test_oracle_can_repair_a_crash_only_on_excluded_pilots(self):
         broken = "def reference(data): return 1/0 if data and data[0][0]=='p' else len(set(data))"
@@ -427,6 +528,84 @@ class ConfirmationTests(unittest.TestCase):
         )
         self.assertEqual(result["conflicts"], confirmation.DRAWS)
         self.assertEqual(result["reason"], "insufficient_support")
+
+    def test_shared_error_requires_an_executable_contradiction_and_a_new_witness(self):
+        faulty = "def reference(data): return 42 if 'z' in data else len(set(data))"
+        invariant = "def violation(pair): return 'impossible' if pair[1]>len(pair[0]) else None"
+        result = self.compare(
+            "['z',str(seed)] * 2", "['y'+str(seed)] * 2",
+            oracle=faulty, reconstruction=faulty, invariant=invariant,
+            reconsideration=REFERENCE, assessment={},
+        )
+        self.assertEqual(result["outcome"], "confirmed")
+        info = result["reference"]
+        self.assertEqual(info["status"], "replaced")
+        self.assertEqual(info["frozen"], digest(REFERENCE))
+        self.assertEqual(len(info["shared_violations"]), 16)
+        prompts = [json.loads(c.args[0].prompt) for c in self.client.complete.call_args_list]
+        self.assertEqual(prompts[-1], {"goal": GOAL, "input": ["z", "z"]})
+        again = prompts[-3]
+        self.assertEqual(set(again), {
+            "goal", "requirement", "input_type", "output_type", "unlabeled_inputs"
+        })
+        self.assertEqual(again["requirement"], "unique words")
+        self.assertNotIn("impossible", str(again))
+        for private in ("private", PROGRAM, GOOD, ADAPTER, CONTRACT):
+            self.assertNotIn(private, str(prompts[-4:]))
+
+    def test_shared_error_check_alone_cannot_elect_a_replacement(self):
+        faulty = "def reference(data): return 42 if 'z' in data else len(set(data))"
+        result = self.compare(
+            "['z',str(seed)] * 2", "['y'+str(seed)] * 2",
+            oracle=faulty, invariant="def violation(pair): return 'too high' if pair[1]>10 else None",
+            reconsideration=REFERENCE, assessment={"witness": '["same"]'},
+        )
+        self.assertEqual(result["reference"]["status"], "unresolved")
+        self.assertEqual(result["reference"]["frozen"], digest(faulty))
+        self.assertEqual(result["outcome"], "held")
+        self.assertEqual(self.client.complete.call_count, 9)
+
+    def test_property_rejecting_agreed_inputs_cannot_reopen_the_reference(self):
+        result = self.compare(
+            "['z',str(seed)] * 2", "['y'+str(seed)] * 2",
+            oracle="def reference(data): return 42 if 'z' in data else len(set(data))",
+            invariant="def violation(pair): return 'reject all'",
+        )
+        self.assertEqual(result["reference"]["status"], "corroborated")
+        self.assertEqual(self.client.complete.call_count, 6)
+        self.assertEqual(result["outcome"], "held")
+
+    def test_counterexample_colliding_with_private_input_is_never_forwarded(self):
+        result = self.compare(
+            "['z',str(seed)] * 2", "['y'+str(seed)] * 2",
+            oracle="def reference(data): return 42 if 'z' in data else len(set(data))",
+            invariant="def violation(pair): return 'impossible' if pair[1]>len(pair[0]) else None",
+            reconsideration=REFERENCE, assessment={"witness": '["private"]'},
+        )
+        self.assertEqual(result["reference"]["status"], "unresolved")
+        self.assertEqual(result["reference"]["witness"], digest('["private"]'))
+        self.assertFalse((self.root / "confirmation/prediction.json").exists())
+        for call in self.client.complete.call_args_list:
+            self.assertNotIn("private", call.args[0].prompt)
+
+    def test_reconsideration_must_fix_the_check_and_preserve_uncontested_pilots(self):
+        faulty = "def reference(data): return 42 if 'z' in data else len(set(data))"
+        for i, (draft, status) in enumerate((
+            (faulty, "unresolved"),
+            ("def reference(data): return 0 if data and data[0].startswith('y') else len(set(data))",
+             "new_conflict"),
+        )):
+            with self.subTest(status=status):
+                self.root = self.root / str(i)
+                self.root.mkdir()
+                result = self.compare(
+                    "['z',str(seed)] * 2", "['y'+str(seed)] * 2",
+                    oracle=faulty, invariant="def violation(pair): return 'bad' if pair[1]>10 else None",
+                    reconsideration=draft,
+                )
+                self.assertEqual(result["reference"]["status"], status)
+                self.assertEqual(result["reference"]["frozen"], digest(faulty))
+                self.assertFalse((self.root / "confirmation/assessment.json").exists())
 
     def test_only_blind_evidence_can_replace_a_faulty_independent_reference(self):
         mistaken = "def reference(data): return len(data) if 'z' in data else len(set(data))"

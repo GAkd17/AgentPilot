@@ -11,7 +11,7 @@ from pprint import pformat
 from agentpilot.domain.common import canonical_json
 from agentpilot.evaluation.open_ended import Suite, calibrate_evaluation
 
-from .author import NATIVE_VALUES, author, source_text
+from .author import NATIVE_VALUES, author
 from .checks import answers, check_controls, check_inputs, design, matches, measure
 from .models import DispatchError, ask, save
 from .proposals import (
@@ -243,14 +243,30 @@ class Calibration:
             if not pending:
                 break
         if pending:
-            draft = self.request(
-                "transform", TRANSFORM, {"development": pending}, ("source",)
-            )
-            variants = answers(
-                self.image, source_text(draft["source"]), "variant", list(pending.values())
+            # A draft can echo the host's descriptive envelope instead of
+            # producing an input. Check only this public calling convention
+            # before consulting any private inputs, references or programs.
+            def transform(source):
+                public = list(pending.values())
+                try:
+                    rows = answers(self.image, source, "variant", public)
+                except ValueError:
+                    raise ValueError("Define a runnable Python function variant(case).") from None
+                for case, row in zip(public, rows, strict=True):
+                    if "error" in row or canonical_json(row["answer"]) == canonical_json(case):
+                        raise ValueError(
+                            "variant(case) failed or returned the whole case. Read case['input'], "
+                            "change it meaningfully while preserving the decision under test, "
+                            "and return only the new native input. Omit the host's wrapper."
+                        )
+                return rows
+
+            _, variants = author(
+                self.client, self.model, self.folder, "transform", TRANSFORM,
+                {**self.public, "development": pending}, transform,
             )
             for key, row in zip(pending, variants, strict=True):
-                if "answer" not in row or canonical_json(row["answer"]) in seen:
+                if canonical_json(row["answer"]) in seen:
                     raise Rejected("The comparison author could not produce distinct, valid inputs.")
                 values[key] = row["answer"]
                 seen.add(canonical_json(values[key]))

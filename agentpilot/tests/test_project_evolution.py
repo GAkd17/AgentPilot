@@ -1018,6 +1018,7 @@ class EvolutionTests(unittest.TestCase):
             receipt({"source": "def generate(seed): return ['NX', 'nx', str(seed)]"}),
             receipt({"source": REFERENCE}),
             receipt({"source": REFERENCE}),
+            receipt({"requirement": "", "finding": "", "invariant": ""}),
         ]
 
         def run(project, batch_id, rounds, archive, scores):
@@ -1659,6 +1660,58 @@ class EvolutionTests(unittest.TestCase):
         self.assertNotIn("private", json.dumps(data))
         self.assertNotIn("expected", json.dumps(data))
 
+    def test_proposer_can_search_against_a_blind_simulation_without_nominating_an_edit(self):
+        project = evolution.Project.read(self.seed())
+        self.experiment.side_effect = investigate
+        generated = [probe(["a", "a"], 99), probe(["other"], 1)]
+        self.client.complete.side_effect = [
+            experiment(probe(["same"], 1), simulate="yes"),
+            receipt({"source": REFERENCE}),
+            receipt({"source": f"def generate(seed): return {generated!r}[seed % 2]"}),
+            finding(),
+            plan("continue_program_rsi"),
+        ]
+        exposed = set()
+        decision, revision = evolution._review(
+            project, PROGRAM, self.client, "model", "both", self.root, [], False, exposed, {}
+        )
+        self.assertIsNone(revision)
+        self.assertEqual(decision["status"], "continue")
+        self.assertEqual(decision["search_differences"], 1)
+        self.assertNotIn("compared", decision)
+        prompts = [json.loads(call.args[0].prompt) for call in self.client.complete.call_args_list]
+        self.assertNotIn(PROGRAM, str(prompts[1]))
+        self.assertEqual(prompts[2]["alternative"], REFERENCE)
+        found = prompts[-1]["experiment"]["trials"]["trial_1"]
+        self.assertNotIn("alternative", found)
+        self.assertEqual(found["prediction"]["expected"], 99)
+        self.assertEqual(found["simulation"], {"answer": 1})
+        self.assertEqual(found["program"], {"answer": 2})
+        self.assertEqual(exposed, {'["same"]', '["a","a"]', '["other"]'})
+        self.assertNotIn("private", json.dumps(prompts))
+
+    def test_only_generator_failures_can_trigger_simulation_search_repairs(self):
+        project = evolution.Project.read(self.seed())
+        broken = "def generate(seed): return missing(seed)"
+        probes = [probe(["a", "a"], 1), probe(["private"], 1)]
+        self.client.complete.side_effect = [
+            receipt({"source": broken}),
+            receipt({"source": f"def generate(seed): return {probes!r}[seed % 2]"}),
+        ]
+        exposed = set()
+        evidence = {"trials": {}}
+        search_differences(
+            self.client, "model", self.root, project, PROGRAM, REFERENCE, evidence,
+            exposed, simulation=True,
+        )
+        self.assertEqual(self.client.complete.call_count, 2)
+        retry = json.loads(self.client.complete.call_args.args[0].prompt)
+        self.assertEqual(retry["previous_source"], broken)
+        self.assertNotIn("private", str(retry))
+        self.assertEqual(evidence, {"trials": {}})
+        self.assertFalse(exposed)
+        self.assertFalse((self.root / "search-trials.json").exists())
+
     def test_search_skips_protected_or_invalid_batches_without_partial_feedback(self):
         project = evolution.Project.read(self.seed())
         for index, cases in enumerate((
@@ -1712,6 +1765,23 @@ class EvolutionTests(unittest.TestCase):
         )
         self.assertNotIn("new", json.dumps(request))
         self.assertEqual(set(request), {"goal", "contract", "development"})
+
+    def test_transform_can_repair_a_public_wrapper_echo_without_private_feedback(self):
+        ctx = self.context()
+        self.client.complete.side_effect = [
+            receipt({"case_0": "description"}),
+            receipt({"case_0": "description"}),
+            receipt({"source": "def variant(case): return dict(case)"}),
+            receipt({"source": 'def variant(case): return case["input"] * 2'}),
+        ]
+        self.assertEqual(ctx.pair([probe(["z"], 1)])[0][2], ["z", "z"])
+        retry = json.loads(self.client.complete.call_args.args[0].prompt)
+        self.assertEqual(set(retry), {
+            "goal", "contract", "development", "previous_source", "preparation_error"
+        })
+        self.assertNotIn("private", str(retry))
+        self.assertNotIn("expected", str(retry))
+        self.assertNotIn("reference", str(retry))
 
     def test_transform_cannot_copy_a_public_case_or_retry_after_measurement(self):
         ctx = self.context()

@@ -267,10 +267,18 @@ Only a local name can identify a comparison candidate. A valid nomination
 survives an empty or malformed trial list. The host withholds an entire trial
 set if any input overlaps protected cases. It never identifies a matching row.
 
+Without a nominated candidate, an explicit request for blind simulation
+also makes its implementation available for a search against the current program.
+The result remains labeled `simulation` and cannot nominate an edit.
+
 If the trials reveal no new difference, the proposer can supply a bounded
-Python generator or decline the search. The host calls `generate(covered)`
-in a separate sandbox with public development inputs. It accepts at most 64
-proposed trials, runs the actual programs and grader independently, and
+Python generator or decline the search. For a candidate comparison the host
+calls `generate(covered)` with public development inputs. For a simulation
+it calls `generate(seed)` on seeds 0 through 63. Each call produces one
+prediction or skips that seed. The proposer can repair a broken simulation
+generator up to twice, before any protected-input or outcome checks.
+The host runs generators in isolation, accepts at most 64 proposed trials,
+runs the actual programs and grader independently, and
 returns up to six distinguishing examples, taking one per proposed dimension
 first. This limit bounds the review context. A dimension name alone does
 not establish semantic diversity. All executed search inputs stay out of
@@ -300,7 +308,9 @@ New probes need independent review and an executable reference. A separate reque
 creates comparison inputs distinct from the public trials and development set.
 Before measurement, the author can replace malformed values or duplicates.
 If direct generation still fails, the host can run a proposed input transformation
-in the sandbox on the remaining unlabeled public examples. Private measurements
+in the sandbox on the remaining unlabeled public examples. If the function
+fails to run or simply echoes the public record including its description,
+the author can correct its calling convention up to twice. Private measurements
 never guide these retries. If a new probe exposes a reference disagreement in
 `both` mode it must pass the full correction checks below. In `tasks` mode
 the reference stays locked.
@@ -416,6 +426,18 @@ ordinary ranking throughout.
    previously exposed public inputs and can share up to six differences.
    It filters out controls and comparison cases first. This call sees neither
    output and can decline. Keep both original samplers.
+
+   On the supplemental pilot, check whether the programs behave differently
+   on any distinct, previously unseen input. If the sampler fails or the
+   answers still tie, allow one revision. Ask the proposer to implement
+   `vary(data, seed)` using unlabeled public differences. At this point the
+   host can include up to six differences from the public experiments even
+   if the development inputs already supplied some. It passes a fresh
+   copy of one example per seed. It reveals no pilot values,
+   outputs, labels or direction of the difference. Use the revision only if
+   it reproduces a difference on fresh pilot inputs. Otherwise keep the
+   first valid supplement, if any. Exclude pilots from all attempts, including
+   discarded drafts. The revision never adds a third sampler to a workload.
    Freeze all samplers before drawing 256 private seeds per sampler. Failed
    draws and inputs that violate a cited requirement consume their budget.
    Exclude repeats from pilots, either split, controls, recorded public
@@ -430,20 +452,34 @@ ordinary ranking throughout.
    outer proposer gets one attempt to reconstruct a solution from the goal,
    the top-level types and up to eight unlabeled pilot inputs. It receives
    no source code or answers. Check the reconstruction on controls and
-   run it on pilots in both orders. If it reproduces the
-   original reference on every disputed pilot, keep the original. Also keep
-   the original if the reconstruction introduces a disagreement on any
-   previously uncontested pilot.
+   run it on pilots in both orders. A proposed replacement must preserve
+   every previously uncontested pilot result.
+
+   If both independent implementations agree on every disputed pilot, ask
+   the proposer to challenge their shared assumptions. It sees anonymous
+   sources and unlabeled inputs. It can abstain or quote a requirement and
+   write an executable check for a necessary property. Run the check across
+   the diagnostic pilots in both orders. A reproducible violation confined
+   to disputed inputs allows one new derivation from the goal, quoted rule,
+   types and unlabeled examples. This derivation sees no code or verdict.
+   Require it to clear the same check, pass controls, run stably and survive
+   the separate distinguishing example below. The property alone cannot
+   authorize a switch.
 
    If the two independent implementations differ only on disputed pilots,
    show the proposer both sources in anonymous order and a small set of
    unlabeled differences. Ask it to identify the faulty assumption, quote
-   the requirement and predict the result of a tiny distinguishing input
-   of its own. The host checks the quote, runs the input checker and tests
+   the requirement and design a tiny distinguishing input. For a suspected
+   shared mistake, request a prediction in a separate context containing
+   only the original goal and this new input. Otherwise the proposer
+   includes its prediction with the example.
+   The host checks the quote, runs the input checker and tests
    both implementations twice in isolation. A stable, unique match for the
-   prediction can justify a switch. When the input is legal and executable
-   but the prediction fails to distinguish the sources, the proposer can
-   supply one independent executable check of a necessary condition. It
+   prediction can justify a switch.
+
+   If the first reconstruction disagreed on disputed inputs and the legal,
+   executable example was inconclusive, the proposer can supply one
+   independent executable check of a necessary condition. It
    receives no hint about the prediction or results. Run that check on
    anonymous input and output pairs across all diagnostic pilots in both
    orders. Only a reproducible violation by one implementation, with no
@@ -461,8 +497,13 @@ ordinary ranking throughout.
    references support. A regression under either reference, a candidate
    exception, an unstable execution or an unusable workload keeps the original.
    A difference between references cannot earn credit.
-5. The pooled one-sided exact paired sign test must also meet 0.05. With
-   no losses this takes at least five distinct wins. Only `confirmed` replaces
+5. The pooled one-sided exact paired sign test must also meet 0.05.
+   `gains` reports raw wins per workload. For the test, all variants
+   produced by `vary` from the same public input count as at most one win
+   across both workloads. `support` reports the resulting count. The
+   `origins` map in `confirmation/cases.json` links transformed input digests
+   to their public source digests. Any regression still blocks publication.
+   With no losses this takes at least five supporting wins. Only `confirmed` replaces
    the original in `best.py`. See `confirmation` in `evolution.json` for the
    verdict. The run closes after this comparison. Keep these results out of
    subsequent proposals, policy feedback and candidate selection.
@@ -477,18 +518,21 @@ measurements and the benchmark's own held-out protocol.
 **Cost and evidence.** These commands make paid OpenRouter requests. The optional
 `--outer-model` on `project evolve` selects the model for evaluation research only.
 Each review may involve paid calls for experiments, simulation, conflict resolution,
-decisions, new code, checks and controls. Allow for an optional generator,
-comparison retries, an input transformation, a probe restatement when
+decisions, new code, checks and controls. Allow for an optional generator
+with up to two repairs when searching against a simulation,
+comparison retries, an input transformation with up to two repairs, a probe restatement when
 needed and a separate interface review with optional type clarification on
 an otherwise qualified extension. Terminal confirmation adds an interface
 check with optional clarification and one possible input predicate repair,
 two sampler drafts and one executable
 reference. Each primary draft allows up to three attempts before measurement.
-There can also be one supplemental sampler request per workload. A pilot
-conflict can add one blind reconstruction, one request for a distinguishing
-example and one optional executable check. There are no additional calls for
-pilot agreement. The outer
-model handles these calls. The costs apply even when publication is withheld.
+Each workload can add one supplemental sampler request and one revision.
+A pilot conflict can add one blind reconstruction, one executable check,
+one further derivation for a shared error, one request for a distinguishing
+example and one separate prediction in the shared-error case.
+Agreement between the active grader and the independent reference
+on all diagnostic pilots skips this investigation. The outer model handles
+these calls. The costs apply even when publication is withheld.
 Batch limits are not dollar caps. The original prepared
 directory stays unchanged.
 Keep the output private. Inspect `evolution.json` for decisions, score changes,
