@@ -55,6 +55,22 @@ Three components help your agent self-improve:
 
 ## 🔥 News
 
+### [2026.12.22] [Feature] Trading-News at Market Close
+
+Add `--news` to `rsi-arena-trading prepare` to let your strategy search the previous 30 days of news. [Trading-News](./arena/docs/trading-news.md) filters articles by when they became available and adjusts the daily cutoff for early market closes.
+
+### [2026.12.21] [Feature] Simulated Portfolio Trading
+
+Choose portfolio weights at market close and simulate trades at the next open, including fees and slippage. The [Trading benchmark](./arena/docs/trading.md) uses private validation periods to select a strategy, then compares it with the starting strategy over the same unseen trading days.
+
+### [2026.12.18] [Feature] Historical Polymarket Forecasts
+
+[Replay a Polymarket forecast](./arena/docs/polymarket-news.md) with Pi. Give it a historical market brief and a searchable archive of news captured before the forecast cutoff. RSI Arena keeps the official outcome hidden until it scores Pi's **Yes** or **No** prediction.
+
+### [2026.12.17] [Feature] Open Learning with Codex
+
+Enable [Open Learning](./arena/docs/open-learning-codex.md) with `profile = "open_learning"` in `[baseline.config]`. The Codex Judge chooses training tasks, inspects feedback and edits the solver. It can nominate the current version or return to a saved checkpoint for evaluation on unseen tasks.
+
 ### [2026.12.16] [Feature] Token Usage and Simpler Setup in RSI Arena
 
 Use `rsi-arena-usage` to see input and output token counts for the optimizer, harness, and judge. The report flags incomplete records. In `agentpilot-arena-setup`, choose a model for each role or change just the solver with `--solver-model`. For a quick **Terminal-Bench 2.1** run, `--tb2-split 4 4` selects four tasks from each development group.
