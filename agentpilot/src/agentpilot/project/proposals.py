@@ -9,7 +9,7 @@ from difflib import unified_diff
 from agentpilot.domain.common import canonical_json, require_text
 
 from .author import author, source_text
-from .checks import answers
+from .checks import answers, protected_inputs
 from .models import DispatchError, InvalidResponse, ask, save
 
 EXPERIMENT = """Design a small experiment to falsify a misconception that both the
@@ -22,6 +22,12 @@ or construction of the examples make unrelated facts coincide? Choose an input
 that pulls those facts apart and a control that puts them back together. Preserve
 all required relationships. Work through the observable consequences from the
 goal before inspecting how the source would behave.
+
+An unresolved example in previous_diagnoses records a disagreement between
+independent specifications. These anonymous alternatives can all be wrong.
+Find the first decision where their interpretations diverge. Design a smaller
+legal contrast that would rule out a reading, using an observable consequence
+of the original goal. Avoid repeating the earlier diagnosis without new evidence.
 
 Start with a valid, ordinary input. Choose the most consequential interaction the
 current examples do not exercise. Prefer repeated legal operations on the same
@@ -157,9 +163,15 @@ Return empty source if no meaningful distinction is justified."""
 SIMULATE = """Write a slow, transparent executable specification from first principles.
 Use the original request and the unlabeled inputs. Deliberately choose a direct,
 uncompressed representation, even if you would write production code differently.
+Distinguish what the caller guarantees from what the implementation must do.
+Do not assume the examples are representative. Trace how information moves
+from input through each decision to the correct place in the returned result.
 Model the smallest possible units individually. Expand repeated items into a concrete
 sequence of single elements. Use direct iteration, insertion and removal in order.
 Avoid grouped or aggregate state when its members have distinct effects.
+For each transition, derive what was true immediately before and immediately
+after it. If the result depends on a change, reconstruct both states separately.
+Check first use, reuse and reset. Never infer the old state from an overwritten value.
 When a step changes the state, apply its full effect before interpreting the next
 step. Think through which rules are active at that point. Preserve distinctions
 until the goal explicitly collapses them at the output. Check the exact final value,
@@ -217,8 +229,14 @@ new realistic contexts and interactions that could disprove the fix. A larger
 collection of correlated examples adds little evidence. Reuse a dimension for
 variants of the same test family. Never split a family to inflate support.
 
-Inspect the optional unscored experiment. Each trial has a prediction made before
-execution, actual program and grader results, and sometimes a blind simulation.
+Inspect the optional unscored experiment. Trials include actual program and
+grader results, sometimes a forecast and sometimes a blind simulation.
+The coverage_trials came from an independent generator that saw no source or
+answer. Their prediction field contains only an input and dimension. The
+simulation has no special authority. Check whether the input is legal, then
+identify the first decision where the outputs diverge. A grader exception on
+a legal input is a defect even if existing scores look right. For a repair
+choose contrasts that distinguish a complete solution from a local patch.
 Check the hypothesis, domain and arithmetic against the user goal. None of these
 sources has a deciding vote. A contradiction means inputs predicted to be equivalent
 produced different results. If the relation holds, this proves a defect even if the
@@ -502,9 +520,9 @@ def investigate(
                     for attempt in row.get("attempts", ())
                 ],
                 "previous_diagnoses": [
-                    {"hypothesis": row["hypothesis"], "status": row["status"]}
+                    {k: row[k] for k in ("hypothesis", "status", "unresolved") if k in row}
                     for row in history
-                    if "hypothesis" in row
+                    if "hypothesis" in row or "unresolved" in row
                 ],
             },
             fields + ("compare",) if changes else fields,
@@ -593,11 +611,7 @@ def run_trials(project, source, encoded, offset=0, alternative=None, *, simulati
     if not isinstance(cases, list) or not cases:
         return {}
     values = [_probe(p)["input"] for p in cases]
-    protected = {
-        canonical_json(json.loads(case.specification)["input"])
-        for case in project.suite.validation
-    }
-    protected.update(canonical_json(x) for x, _, _ in snap["controls"])
+    protected = protected_inputs(project.suite, snap["controls"])
     # Do not reveal which row overlapped, or any output for that experiment.
     if any(canonical_json(x) in protected for x in values):
         return {}
@@ -722,6 +736,8 @@ def contradictions(rows):
     # was miscalculated. No relation is promoted to a scoring rule.
     groups = {}
     for key, row in rows.items():
+        if "expected" not in row["prediction"]:
+            continue
         groups.setdefault(canonical_json(row["prediction"]["expected"]), []).append(key)
     conflicts = []
     for keys in groups.values():
@@ -756,11 +772,9 @@ def reconcile(
             }
     trials = experiment.get("trials", {})
     for key, row in trials.items():
-        candidates = [
-            row["program"],
-            row["grader"],
-            {"answer": row["prediction"]["expected"]},
-        ]
+        candidates = [row["program"], row["grader"]]
+        if "expected" in row["prediction"]:
+            candidates.append({"answer": row["prediction"]["expected"]})
         candidates.extend(row[k] for k in ("simulation", "alternative") if k in row)
         choices = {canonical_json(c): c for c in candidates}
         if len(choices) > 1:
@@ -812,6 +826,8 @@ def _differences(development, trials):
                 continue
             output = trial[role]
             if role == "prediction":
+                if "expected" not in output:
+                    continue
                 output = {"answer": output["expected"]}
             if canonical_json(output) != canonical_json(trial["grader"]):
                 result.setdefault(role + "_trials", []).append(key)

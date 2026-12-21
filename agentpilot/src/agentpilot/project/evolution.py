@@ -11,10 +11,10 @@ from agentpilot.domain.common import canonical_json, require_text
 from agentpilot.evaluation.open_ended import Suite
 
 from .alternatives import Alternative, alternatives, reassess
-from .author import interface_issues, interface_spec
 from .calibration import Calibration, Rejected
 from .checks import measure
 from .confirmation import confirm
+from .coverage import explore
 from .environment import load_snapshot, run_batch
 from .models import DispatchError, provider, save
 from .prepare import digest, prepare
@@ -138,6 +138,7 @@ class Selection:
     trust: str = "hold"
     disputed: tuple[str, ...] = ()
     pending: Alternative | None = None
+    last_batch: bool = False
 
     def update(self, decision, prior, revision, compared=None):
         # Invalid decisions cannot lift a hold. A verified replacement resolves
@@ -199,6 +200,23 @@ class Selection:
             result[split] = sum(row["passed"] for row in after.values())
         return result
 
+    def nominate_last(self, project, record, initial, scores):
+        """The last worker edit has no subsequent public comparison round."""
+        if (
+            self.fixed or self.trust != "use" or self.disputed or self.pending
+            or record["status"] != "policy_updated"
+            or not record.get("actions")
+        ):
+            return
+        # Follow the proposer's action order. Never shop for a nomination using
+        # private gains. A failed screen ends selection for the entire run.
+        for edit in alternatives(project, record, initial).values():
+            if len(edit.development_passes) > scores[initial]["development"]:
+                if edit.retestable:
+                    self.pending = edit
+                    self.last_batch = True
+                return
+
     def challenger(self, initial, best, scores, decisions):
         """One nomination before confirmation. A tied edit earns no policy credit."""
         if self.fixed or best != initial or self.trust != "use":
@@ -243,7 +261,8 @@ class Selection:
 
 
 def _review(
-    project, source, client, model, mode, folder, history, can_finish, exposed, choices
+    project, source, client, model, mode, folder, history, can_finish, exposed, choices,
+    coverage=(),
 ):
     snap = project.snapshot
     dev = measure(snap["image"], source, project.suite.development)
@@ -260,6 +279,7 @@ def _review(
         source,
         mode,
         exposed,
+        coverage,
     )
     try:
         experiment = investigate(
@@ -274,7 +294,9 @@ def _review(
                 client, model, folder, project, source, alternative, experiment, exposed
             )
             decision["search_differences"] = len(experiment.get("search", ()))
-        context.simulate(experiment)
+        context.simulate(experiment, explore=True)
+        if coverage:
+            decision["coverage_trials"] = len(experiment.get("coverage_trials", ()))
         if not compared and experiment.get("simulate") and context.simulation:
             search_differences(
                 client, model, folder, project, source, context.simulation,
@@ -335,33 +357,6 @@ def _review(
             )
         revision = context.verify(proposal)
         added = revision.suite.tasks[len(project.suite.tasks) :]
-        if added:
-            # Only unlabeled public challenges can guide the independent check.
-            # Neither private inputs nor a per-pair verdict go back to the proposer.
-            spec = interface_spec(
-                client,
-                model,
-                folder,
-                project.suite.goal,
-                proposed_inputs=[json.loads(t.development)["input"] for t in added],
-            )
-            cases = [
-                json.loads(value)
-                for task in added
-                for value in (task.development, task.validation)
-            ]
-            if any(
-                interface_issues(
-                    snap["image"],
-                    spec,
-                    project.suite.goal,
-                    [case["input"] for case in cases],
-                    [{"answer": case["expected"]} for case in cases],
-                )
-            ):
-                raise Rejected(
-                    "The new pairs failed independent input or output checks."
-                )
         decision.update(
             status="accepted",
             after=revision.suite.suite_id,
@@ -375,6 +370,8 @@ def _review(
     except DispatchError:
         raise
     except Rejected as exc:
+        if context.unresolved:
+            decision["unresolved"] = context.unresolved
         return decision | {"status": "rejected", "feedback": str(exc)}, None
     except (ValueError, SyntaxError, TypeError) as exc:
         if isinstance(exc, InvalidExtension):
@@ -530,7 +527,10 @@ def evolve(
                     challenger = digest(edit.source)
                     finalists = {**archive, challenger: edit.source}
                     final_scores[challenger] = measured
-                    report["nomination"] = "proposer_comparison_on_inconclusive_gain"
+                    report["nomination"] = (
+                        "final_batch_inconclusive_gain" if selection.last_batch
+                        else "proposer_comparison_on_inconclusive_gain"
+                    )
                     report["nominated_action"] = edit.action_id
         if not selection.fixed:
             report["candidate"] = challenger
@@ -566,6 +566,11 @@ def evolve(
         save(root / "evolution.json", report)
 
     checkpoint("running")
+    coverage = ()
+    if mode in ("both", "evaluator") and seed.snapshot.get("evaluation_origin") == "generated":
+        coverage = explore(client, model, root / "coverage", project)
+        exposed.update(canonical_json(x) for _, x in coverage)
+        report["coverage_inputs"] = len(coverage)
     for index in range(1, batches + 1):
         batch_id = f"batch-{index}"
         if mode != "fixed":
@@ -586,6 +591,7 @@ def evolve(
                     can_finish,
                     exposed,
                     choices,
+                    coverage,
                 )
                 if revision:
                     try:
@@ -630,6 +636,7 @@ def evolve(
                             "reason",
                             "status",
                             "feedback",
+                            "unresolved",
                         )
                         if k in decision
                     }
@@ -667,6 +674,8 @@ def evolve(
         report["batches"].append(record)
         if mode != "fixed" and index < batches:
             choices = alternatives(project, record, best)
+        elif index == batches and best == report["initial"]:
+            selection.nominate_last(project, record, best, scores)
         progress = {"batch": batch_id, "attempts": visible}
         # Only surface the public rationale, never internal ranking data.
         if "selection" in record and record["selection"]["outcome"] == "held":

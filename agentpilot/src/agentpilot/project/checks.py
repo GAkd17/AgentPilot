@@ -39,6 +39,13 @@ def matches(result, expected):
     return "answer" in result and canonical_json(result["answer"]) == canonical_json(expected)
 
 
+def protected_inputs(suite, controls):
+    """Do not turn a control or a private comparison into a public experiment."""
+    protected = {canonical_json(x) for x, _, _ in controls}
+    protected.update(canonical_json(json.loads(c.specification)["input"]) for c in suite.validation)
+    return protected
+
+
 def check_inputs(rows):
     if len(rows) < 2:
         raise ValueError("need at least two independent tasks for paired admission")

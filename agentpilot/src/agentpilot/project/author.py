@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 from pprint import pformat
 
@@ -181,6 +182,11 @@ Only keys explicitly listed in text_fields can return unencoded strings."""
 PROGRAM = f"""Write a complete, useful initial Python 3.12 standard-library implementation
 of the user's goal following the public contract. Define solve(data) returning a JSON value.
 {NATIVE_VALUES}
+Derive the observable result from the original request. Keep distinct facts
+separate even when they coincide in a simple example. Trace a small case and
+one interaction that could invalidate the approach. Check initial conditions,
+state before and after each operation, and what the caller will actually receive.
+Return one concise implementation. Remove abandoned drafts and dead code.
 No printing, markdown, tests, filesystem, network or external data. Return only 'source'."""
 
 
@@ -195,7 +201,21 @@ def source_text(source):
     return source
 
 
-def author(client, model, folder, role, instruction, data, validate):
+def reference_source(source):
+    """An independent author may use the public entry point named in the goal."""
+    source = source_text(source)
+    try:
+        names = {
+            node.name for node in ast.parse(source).body if isinstance(node, ast.FunctionDef)
+        }
+    except RecursionError:
+        raise ValueError("Use a simpler reference implementation.") from None
+    if "reference" not in names and "solve" in names:
+        source += "\nif 'reference' not in globals():\n    reference = solve\n"
+    return source
+
+
+def author(client, model, folder, role, instruction, data, validate, *, as_reference=False):
     """Repair preparation errors only. A measured wrong answer is a valid baseline."""
     original = data
     for attempt in range(3):
@@ -217,10 +237,11 @@ def author(client, model, folder, role, instruction, data, validate):
             continue
         if response.get("blocked", "none").strip().lower() not in ("none", ""):
             raise ValueError(response["blocked"])
-        source = source_text(response["source"])
-        if role == "adapter":
-            source += "\nCONTRACT = " + repr(response["contract"]) + "\n"
+        source = response["source"]
         try:
+            source = reference_source(source) if as_reference else source_text(source)
+            if role == "adapter":
+                source += "\nCONTRACT = " + repr(response["contract"]) + "\n"
             return source, validate(source)
         except (DispatchError, InvalidResponse):
             # Rewriting the source cannot fix a failed independent review.
@@ -464,6 +485,7 @@ def resolve_controls(image, goal, source, contract, controls, folder, model, cli
         REPAIR,
         {"goal": goal, "contract": contract},
         verify,
+        as_reference=True,
     )
     original = verify(source)
     if canonical_json(original) == canonical_json(results):
@@ -536,6 +558,7 @@ def review_reference(image, goal, base, contract, dev, controls, folder, model, 
             REPAIR,
             {"goal": goal, "contract": contract},
             verify,
+            as_reference=True,
         )
         observed = canonical_json(revised[list(evidence).index(key)]["answer"])
         if observed == canonical_json(disputed["output"]):

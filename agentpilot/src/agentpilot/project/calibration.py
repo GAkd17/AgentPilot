@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -11,8 +10,23 @@ from pprint import pformat
 from agentpilot.domain.common import canonical_json
 from agentpilot.evaluation.open_ended import Suite, calibrate_evaluation
 
-from .author import NATIVE_VALUES, author
-from .checks import answers, check_controls, check_inputs, design, matches, measure
+from .author import (
+    NATIVE_VALUES,
+    author,
+    input_issues,
+    interface_issues,
+    interface_spec,
+)
+from .checks import (
+    answers,
+    check_controls,
+    check_inputs,
+    design,
+    matches,
+    measure,
+    protected_inputs,
+)
+from .coverage import anonymous_contrast, compare
 from .models import DispatchError, ask, save
 from .proposals import (
     ADJUDICATE,
@@ -89,8 +103,10 @@ class Calibration:
     program: str
     mode: str
     exposed: set[str] = field(default_factory=set)
+    coverage: tuple = ()
     simulation: str | None = field(default=None, init=False)
     simulation_failed: bool = field(default=False, init=False)
+    unresolved: dict = field(default_factory=dict, init=False)
 
     @property
     def public(self):
@@ -110,15 +126,6 @@ class Calibration:
     def witness(self, role, prompt, requirement, examples=()):
         # Neither the observed answers nor hidden inputs go into implementation prompts.
         def validate(source):
-            names = {
-                node.name
-                for node in ast.parse(source).body
-                if isinstance(node, ast.FunctionDef)
-            }
-            if "reference" not in names and "solve" in names:
-                # This is a fresh independent implementation. The author may use
-                # the function name from the public interface.
-                source += "\nreference = solve\n"
             public_input = json.loads(self.suite.development[0].specification)["input"]
             (row,) = answers(self.image, source, "reference", [public_input])
             if "error" in row:
@@ -154,21 +161,24 @@ class Calibration:
                 "unlabeled_inputs": examples,
             },
             validate,
+            as_reference=True,
         )
         return source
 
-    def simulate(self, experiment):
+    def simulate(self, experiment, *, explore=False):
         """Obtain a blind implementation before interpreting suspicious agreement."""
         trials = {
             k: t
             for k, t in experiment.get("trials", {}).items()
             if "simulation" not in t
         }
+        sweep = self.coverage if explore else ()
         if (
             self.simulation_failed
-            or not trials
+            or not (trials or sweep)
             or (
-                not self.simulation
+                not sweep
+                and not self.simulation
                 and not experiment.get("simulate")
                 and not experiment.get("violations")
                 and not any(
@@ -187,9 +197,10 @@ class Calibration:
         examples = [row["prediction"]["input"] for row in trials.values()]
         try:
             source = self.simulation or self.witness(
-                "simulation", SIMULATE, experiment.get("requirement", ""), examples
+                "simulation", SIMULATE, experiment.get("requirement", ""),
+                examples + [x for _, x in sweep[:4]],
             )
-            results = answers(self.image, source, "reference", examples)
+            results = answers(self.image, source, "reference", examples) if examples else []
         except DispatchError:
             raise
         except (ValueError, SyntaxError, TypeError) as exc:
@@ -199,6 +210,11 @@ class Calibration:
         self.simulation = source
         for trial, result in zip(trials.values(), results, strict=True):
             trial["simulation"] = result
+        if sweep:
+            try:
+                compare(self.image, sweep, self.program, self.binding, source, experiment)
+            except (ValueError, TypeError, SyntaxError) as exc:
+                save(self.folder / "coverage-error.json", {"type": type(exc).__name__})
 
     def pair(self, fresh):
         if not fresh:
@@ -337,6 +353,68 @@ class Calibration:
         )
         return sum(matches(row, y) for row, y in zip(results, previous, strict=True))
 
+    def confirm_repair(self, independent, requirement, examples, expected):
+        """Reproduce a proposed fix beyond its selected examples before pairing."""
+        selected = {canonical_json(x) for x in examples}
+        additional = [x for _, x in self.coverage if canonical_json(x) not in selected]
+        values = examples + additional
+        observed = []
+        context = examples + additional[:4]
+        predictions = []
+        for role, prompt in (
+            (None, None),
+            ("confirmation", CONFIRM),
+            ("adjudication", ADJUDICATE),
+        ):
+            source = independent if role is None else self.witness(
+                role, prompt, requirement, context
+            )
+            rows = answers(self.image, source, "reference", values)
+            predictions.append(rows)
+            if canonical_json(rows[:len(examples)]) != canonical_json(expected):
+                continue
+            if any("error" in row for row in rows):
+                continue
+            for earlier, prior in observed:
+                if canonical_json(rows) == canonical_json(prior):
+                    return earlier, source
+            if observed:
+                # Highlight only unlabeled public contrasts. The new implementation
+                # must independently reproduce the proposed answers AND the sweep.
+                _, prior = observed[0]
+                context = examples + [
+                    x for x, left, right in zip(values, prior, rows, strict=True)
+                    if canonical_json(left) != canonical_json(right)
+                ][:4]
+            observed.append((source, rows))
+        self.unresolved = anonymous_contrast(
+            values, predictions, protected_inputs(self.suite, self.controls)
+        )
+        raise Rejected("The proposed grader repair lacks independent confirmation.")
+
+    def screen_public(self, fresh):
+        """Discard invalid public drafts before generating any private comparison."""
+        values = [p["input"] for p in fresh]
+        spec = interface_spec(
+            self.client, self.model, self.folder, self.suite.goal, proposed_inputs=values
+        )
+        issues = interface_issues(
+            self.image, spec, self.suite.goal, values,
+            [{"answer": p["expected"]} for p in fresh],
+        )
+        invalid = {canonical_json(x) for x, issue in zip(values, issues, strict=True) if issue}
+        if self.coverage:
+            # This check sees concrete, unlabeled examples. It can identify a
+            # precondition the first, goal-only check missed elsewhere too.
+            checks = input_issues(
+                self.image, spec, self.suite.goal, [x for _, x in self.coverage]
+            )
+            self.coverage = tuple(
+                case for case, issue in zip(self.coverage, checks, strict=True)
+                if not issue and canonical_json(case[1]) not in invalid
+            )
+        return spec, invalid
+
     def verify(self, proposal: Proposal):
         independent = None
         probes = proposal.probes
@@ -349,6 +427,10 @@ class Calibration:
             prior = distinct.setdefault(canonical_json(probe["input"]), probe)
             if canonical_json(prior["expected"]) != canonical_json(probe["expected"]):
                 raise Rejected("The same public input has conflicting proposed answers.")
+        known = inputs(self.suite)
+        old_dev = {canonical_json(x) for _, x, _ in known}
+        if (distinct.keys() - old_dev) & protected_inputs(self.suite, self.controls):
+            raise Rejected("The proposed experiment is unavailable.")
         drafts = {f"case_{i}": p for i, p in enumerate(distinct.values())}
         review = self.request(
             "review",
@@ -397,8 +479,6 @@ class Calibration:
             raise Rejected(
                 "Independent execution disagreed with the proposed development answers."
             )
-        known = inputs(self.suite)
-        old_dev = {canonical_json(x) for _, x, _ in known}
         fresh = [p for p in probes if canonical_json(p["input"]) not in old_dev]
         if self.mode == "evaluator":
             fresh = []
@@ -407,9 +487,13 @@ class Calibration:
             + [(p["dimension"], p["input"]) for p in fresh]
         )
         examples = [p["input"] for p in probes]
-        independent_rows = [{"answer": p["expected"]} for p in probes]
         observed = answers(self.image, self.binding, "reference", examples)
-        repair = canonical_json(observed) != canonical_json(independent_rows)
+        disputed = {
+            canonical_json(p["input"])
+            for p, row in zip(probes, observed, strict=True)
+            if not matches(row, p["expected"])
+        }
+        repair = bool(disputed)
         if repair and self.mode == "tasks":
             raise Rejected(
                 "The supplied evaluator disagrees with the probes and is locked."
@@ -421,34 +505,24 @@ class Calibration:
                 "The probes reproduce the current answers without extending coverage."
             )
 
-        reference = independent if repair else self.binding
-        check = independent
         if repair:
-            # Resolve disagreement on development examples only. The new grader
-            # still needs a second implementation to confirm every changed answer.
-            for role, prompt in (
-                ("confirmation", CONFIRM),
-                ("adjudication", ADJUDICATE),
-            ):
-                check = self.witness(role, prompt, proposal.requirement, examples)
-                verdicts = answers(self.image, check, "reference", examples)
-                if canonical_json(verdicts) == canonical_json(independent_rows):
-                    break
-            else:
-                raise Rejected(
-                    "The proposed grader repair lacks independent confirmation."
-                )
+            # A real correction must not smuggle in unrelated task changes.
+            fresh = [p for p in fresh if canonical_json(p["input"]) in disputed]
+        if fresh:
+            spec, invalid = self.screen_public(fresh)
+            fresh = [p for p in fresh if canonical_json(p["input"]) not in invalid]
+            probes = [p for p in probes if canonical_json(p["input"]) not in invalid]
+            if (repair and disputed.issubset(invalid)) or (not repair and not fresh):
+                raise Rejected("The proposed changes failed independent input or output checks.")
 
         mutant = None
         if repair:
-            # A real correction must not smuggle in unrelated task changes.
-            disputed = {
-                canonical_json(p["input"])
-                for p, row in zip(probes, observed, strict=True)
-                if not matches(row, p["expected"])
-            }
-            fresh = [p for p in fresh if canonical_json(p["input"]) in disputed]
+            reference, check = self.confirm_repair(
+                independent, proposal.requirement, [p["input"] for p in probes],
+                [{"answer": p["expected"]} for p in probes],
+            )
         else:
+            reference, check = self.binding, independent
             # Settle the hypothesis on public evidence before drawing a private pair.
             # Direct failures and regression challenges need different controls.
             rows = answers(
@@ -463,8 +537,7 @@ class Calibration:
                 fresh = misses
             else:
                 mutant, fresh = self.challenge(prior=self.suite, fresh=fresh)
-        additions = self.pair(fresh)
-        pairs = known + additions
+        pairs = known + self.pair(fresh)
         binding = build_binding(reference, self.contract, self.controls, pairs)
         contract, updated, controls = design(self.image, self.suite.goal, binding)
         if (
@@ -484,6 +557,17 @@ class Calibration:
         if changed and not repair:
             raise Rejected("Existing answers changed without a confirmed defect.")
         extra = updated.tasks[n:]
+        if extra:
+            # Check the bound results and every private input as a single unit.
+            # Never select, replace or retry a pair after a private verdict.
+            additions = Suite(self.suite.goal, extra)
+            cases = additions.development + additions.validation
+            if any(interface_issues(
+                self.image, spec, self.suite.goal,
+                [json.loads(c.specification)["input"] for c in cases],
+                [{"answer": y} for y in labels(additions)],
+            )):
+                raise Rejected("The new pairs failed independent input or output checks.")
         # Check all changed behavior including private examples locally. A private
         # disagreement cannot trigger a rewrite using the private input or answer.
         cases = updated.tasks if repair else extra

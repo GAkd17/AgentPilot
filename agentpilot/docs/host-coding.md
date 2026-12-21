@@ -233,6 +233,7 @@ and validates the results before changing a suite or a program.
 
 | Decision | Structured request | Host responsibility |
 | --- | --- | --- |
+| Find accidental patterns in generated tasks | Optional `generate(seed)` returning a dimension and an unlabeled input | Run a bounded experiment, exclude protected inputs and check the input domain. |
 | Find a counterexample | `trials`, `simulate`, optional `compare` | Resolve the named edit, isolate execution and compare observed outputs. |
 | Challenge a shared answer | Optional `invariant` source | Run a separate check on public input and result pairs and return the reported violations. |
 | Test a new behavior or plausible shortcut | `add_tasks` with public probes | Verify targets, check which behavior the probes expose and create independent pairs. |
@@ -240,7 +241,21 @@ and validates the results before changing a suite or a program.
 | Assess the current targets | `trust` with optional disputed IDs | Protect the incumbent and check sensitivity to disputed pairs. |
 | Continue or stop | `continue_program_rsi` or `finish` | Respect the batch budget and verify completion on both splits. |
 
-The proposer first designs a small experiment from the goal, incumbent code,
+For a generated evaluation in `both` or `evaluator` mode, the proposer first
+sees the goal and unlabeled public inputs alone. It can write a generator
+to vary relationships that happen to hold throughout the examples. The host
+tries 32 seeds once, deduplicates the inputs and withholds the entire draft
+on any private comparison or control collision. The remaining public examples
+pass through a goal-based input check. They stay outside new private pairs
+and the terminal sample, including when every implementation agrees.
+
+In each review a blind simulation can expose disagreements on these inputs
+even without hand-written trials. Up to six contrasts appear in
+`coverage_trials`, with one compact example per dimension and type of
+disagreement. These rows have no predicted label. The simulation, program
+and grader can all be wrong. Only a verified proposal can change the suite.
+
+The proposer also designs a small experiment from the goal, incumbent code,
 development inputs and public progress. It predicts results before seeing the
 answers. For example, two different inputs may have the same required output.
 The host runs the program and grader separately and flags disagreements with
@@ -317,15 +332,22 @@ the reference stays locked.
 A probe can expose a bug in the current program even when it already fails other tasks.
 Otherwise a disposable weaker implementation must demonstrate a missed regression
 on both splits via [evaluation calibration](environment-adapters.md#calibrating-an-open-ended-evaluation).
-Before publishing an extension, the host requests an executable check of the
-input preconditions using the original goal and unlabeled public inputs. The host tests both halves of every new pair in Docker.
-An interface conflict, a cited violation or a failed check rejects the extension.
+Before pairing, the host requests an executable check of the input
+preconditions using the original goal and unlabeled public probes. It drops
+invalid public drafts and rechecks the coverage inputs against this predicate.
+A correction still needs a valid discrepancy. After pairing, the host tests
+both halves of every new pair in Docker. An interface conflict, a cited
+violation or a failed check rejects the whole extension.
 The proposer gets no private input or per-pair verdict. A model can still miss
 semantic constraints, especially those that depend on the surrounding context.
 
 Corrections require a demonstrated discrepancy and agreement from two fresh
-implementations. If they disagree on public examples, one more blind implementation
-can adjudicate. Each sees the original goal, an optional verbatim clause and
+implementations across the proposed corrections and the surviving coverage
+experiment. If they disagree on public examples, one more blind implementation
+can adjudicate. A failed confirmation can return one small public input and
+distinct anonymous answers as `unresolved` for the next experiment. Runtime
+errors and vote counts stay out of that evidence. Each implementation sees
+the original goal, an optional verbatim clause and
 unlabeled public examples. If the proposer paraphrases a clause during a repair,
 another call may locate the relevant passage. Only a direct substring of the
 original goal can be highlighted. A disagreement on private cases rejects the draft.
@@ -398,7 +420,14 @@ selection and policy credit unchanged.
 If that leaves no challenger, a proposer comparison can nominate an
 inconclusive positive edit for the unused terminal test. The original edit
 must qualify for reassessment. A suite change or a dispute clears this
-nomination. The host remeasures the edit against the initial program on
+nomination. The final batch has no subsequent review. If there is still
+no nomination and the ranking is trusted, the host considers the first
+edit in proposal order that passed more development cases than the initial
+program. Only an inconclusive positive edit qualifies. No second edit is
+tried if that one fails. The report identifies this path with
+`final_batch_inconclusive_gain`.
+
+The host remeasures the edit against the initial program on
 both splits. It requires a comparison gain, no lost case and no candidate
 error. A failed screen leaves the initial program in place. This path never
 changes the archive, batch selection, original rejection or learning credit.
@@ -522,11 +551,14 @@ measurements and the benchmark's own held-out protocol.
 **Cost and evidence.** These commands make paid OpenRouter requests. The optional
 `--outer-model` on `project evolve` selects the model for evaluation research only.
 Each review may involve paid calls for experiments, simulation, conflict resolution,
-decisions, new code, checks and controls. Allow for an optional generator
+decisions, new code, checks and controls. Allow for one initial coverage
+generator with up to two repairs, an input check with optional type clarification
+and a blind simulation per review when coverage inputs are available. The
+generator and its public inputs are recorded in `coverage/`. Allow for an optional generator
 with up to two repairs when searching against a simulation,
 comparison retries, an input transformation with up to two repairs, a probe restatement when
 needed and a separate interface review with optional type clarification on
-an otherwise qualified extension. Terminal confirmation adds an interface
+new public probes. Terminal confirmation adds an interface
 check with optional clarification and one possible input predicate repair,
 two sampler drafts and one executable
 reference. Each primary draft allows up to three attempts before measurement.

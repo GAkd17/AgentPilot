@@ -183,6 +183,22 @@ class ProjectTests(unittest.TestCase):
             json.loads(client.complete.call_args.args[0].prompt), {"goal": GOAL, "contract": CONTRACT}
         )
 
+    def test_blind_reference_can_use_public_entry_point_without_replacing_an_explicit_one(self):
+        client = Mock()
+        client.complete.return_value = receipt({"source": "def solve(x): return len(set(x))"})
+        source, controls = author.resolve_controls(
+            "image", GOAL, PROGRAM + "\nreference = solve", CONTRACT,
+            [[["a", "a"], 1, 2], [[], 0, 1]], self.root, "model", client,
+        )
+        self.assertEqual(client.complete.call_count, 1)
+        checks.check_controls("image", source, controls)
+        both = PROGRAM + "\ndef reference(x): return 99"
+        self.assertEqual(author.reference_source(both), both)
+        aliased = author.reference_source(PROGRAM + "\nreference = lambda x: 99")
+        self.assertEqual(checks.answers("image", aliased, "reference", [[]]), [{"answer": 99}])
+        nested = "def other():\n    def solve(x): return 1"
+        self.assertEqual(author.reference_source(nested), nested)
+
     def test_conflicting_controls_cannot_choose_an_arbitrary_third_answer(self):
         client = Mock()
         client.complete.return_value = receipt({"source": "def reference(x): return 3"})

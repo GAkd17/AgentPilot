@@ -6,7 +6,7 @@ import json
 
 from agentpilot.domain.common import canonical_json
 
-from .author import NATIVE_VALUES, input_issues, source_text
+from .author import NATIVE_VALUES, input_issues, reference_source
 from .checks import answers, matches
 from .models import DispatchError, ask
 from .prepare import digest
@@ -177,7 +177,7 @@ def investigate(
             },
             ("source",),
         )
-        source = source_text(draft["source"])
+        source = reference_source(draft["source"])
         outputs = validate(source)
         audit[name] = digest(source)
         differences = {

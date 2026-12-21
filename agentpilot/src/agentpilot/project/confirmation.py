@@ -19,7 +19,7 @@ from .author import (
     source_text,
     type_issue,
 )
-from .checks import answers, check_controls, matches
+from .checks import answers, check_controls, matches, protected_inputs
 from .models import DispatchError, InvalidResponse, ask, save
 from .prepare import digest
 from .proposals import SIMULATE
@@ -305,10 +305,7 @@ def confirm(client, model, folder, project, original, candidate, exposed):
     result = {"outcome": "held", "plan": digest(canonical_json(plan))}
     prompt = {"goal": suite.goal, "contract": snap["contract"]}
     development = [json.loads(c.specification)["input"] for c in suite.development]
-    protected = {canonical_json(x) for x, _, _ in snap["controls"]}
-    protected.update(
-        canonical_json(json.loads(c.specification)["input"]) for c in suite.validation
-    )
+    protected = protected_inputs(suite, snap["controls"])
 
     def draft(name, instruction, validate):
         data = prompt
@@ -319,7 +316,9 @@ def confirm(client, model, folder, project, original, candidate, exposed):
                 "input_type": spec["input_type"],
                 "output_type": spec["output_type"],
             }
-        return author(client, model, folder, name, instruction, data, validate)
+        return author(
+            client, model, folder, name, instruction, data, validate, as_reference=name == "oracle"
+        )
 
     # Whether two outputs differ is symmetric. Neither outcomes nor
     # grader labels can influence the generation of additional cases.
