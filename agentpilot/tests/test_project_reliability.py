@@ -794,6 +794,28 @@ class ConfirmationTests(unittest.TestCase):
             self.compare("[]", "[]")
         self.assertEqual(len(prompts), 4)
 
+    def test_exhausted_pilot_distinguishes_grader_errors_without_leaking_them(self):
+        self.project.binding = (
+            "def reference(data):\n"
+            "    if data[0]: raise ValueError('sensitive')\n"
+            "    return 1"
+        )
+        self.client.complete.side_effect = [
+            receipt(COMPATIBLE),
+            *(receipt({"source": "def generate(seed): return [seed]"}) for _ in range(3)),
+        ]
+        result = confirmation.confirm(
+            self.client, "model", self.root / "confirmation", self.project, PROGRAM, GOOD, set()
+        )
+        self.assertEqual(result["reason"], "pilot_grading_failed")
+        self.assertEqual(result["outcome"], "held")
+        self.assertEqual((result["pilot_errors"], result["pilot_inputs"]), (15, 16))
+        self.assertEqual(self.client.complete.call_count, 4)
+        for call in self.client.complete.call_args_list:
+            self.assertNotIn("sensitive", call.args[0].prompt)
+            self.assertNotIn("pilot_errors", call.args[0].prompt)
+        self.assertFalse((self.root / "confirmation/cases.json").exists())
+
     def test_preflight_errors_do_not_leak_private_details_or_retry_ambiguous_calls(
         self,
     ):

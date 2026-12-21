@@ -438,6 +438,10 @@ ordinary ranking throughout.
    it reproduces a difference on fresh pilot inputs. Otherwise keep the
    first valid supplement, if any. Exclude pilots from all attempts, including
    discarded drafts. The revision never adds a third sampler to a workload.
+   If the last required sampler attempt produces inputs that pass the input
+   checker but raise exceptions in the active grader, `pilot_grading_failed`
+   reports `pilot_errors` and `pilot_inputs` for that attempt. These counts
+   stay local. An incomplete input predicate can also cause such a mismatch.
    Freeze all samplers before drawing 256 private seeds per sampler. Failed
    draws and inputs that violate a cited requirement consume their budget.
    Exclude repeats from pilots, either split, controls, recorded public

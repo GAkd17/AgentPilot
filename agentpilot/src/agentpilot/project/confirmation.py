@@ -168,6 +168,15 @@ def _stable(image, source, mode, values):
     return rows
 
 
+class _PilotGradingError(ValueError):
+    """Keep failure counts local while using the same blind sampler repair prompt."""
+
+    def __init__(self, message, failures, total):
+        super().__init__(message)
+        self.failures = failures
+        self.total = total
+
+
 def _workloads(project, seeds, spec, exposed, draft, supplement):
     """Finalize the sampling plan on separate pilots before drawing the test."""
     snap = project.snapshot
@@ -199,6 +208,7 @@ def _workloads(project, seeds, spec, exposed, draft, supplement):
 
     def preflight(code, *, fresh_only=False):
         issue = ""
+        failures = 0
         try:
             seeds = list(range(16))
             draws, issue = generate(code, seeds)
@@ -211,9 +221,9 @@ def _workloads(project, seeds, spec, exposed, draft, supplement):
             if not pilot or (len(pilot) < len(seeds) and len(distinct) == 1):
                 raise ValueError("invalid sample")
             rows = answers(image, project.binding, "reference", pilot)
-            if any(
-                "error" in r or type_issue(spec, suite.goal, "output", r["answer"])
-                for r in rows
+            failures = sum("error" in row for row in rows)
+            if failures or any(
+                type_issue(spec, suite.goal, "output", r["answer"]) for r in rows
             ):
                 raise ValueError("incompatible sample")
             # Keep the full interface check even on collisions. Only fresh,
@@ -229,14 +239,17 @@ def _workloads(project, seeds, spec, exposed, draft, supplement):
             return fresh if fresh_only else pilot
         except (ValueError, TypeError, SyntaxError):
             # Never expose private adapter errors, case contents or labels.
-            raise ValueError(
+            message = (
                 "Sampler failed on preflight. Check that every call returns exactly "
                 "one legal input with all required fields, types and constraints. "
                 "Vary the valid outputs. " + issue + " Trace each constructed value "
                 "against the goal. For a cited constraint, change the construction "
                 "itself so every possible draw satisfies it. Write only executable "
                 "Python defining generate(seed) in the source field."
-            ) from None
+            )
+            if failures:
+                raise _PilotGradingError(message, failures, len(pilot)) from None
+            raise ValueError(message) from None
 
     samplers = {}
     for name, focus in WORKLOADS.items():
@@ -494,6 +507,12 @@ def confirm(client, model, folder, project, original, candidate, exposed):
         return result | {"outcome": "confirmed", "reason": "replicated_gain"}
     except DispatchError:
         raise
+    except _PilotGradingError as exc:
+        return result | {
+            "reason": "pilot_grading_failed",
+            "pilot_errors": exc.failures,
+            "pilot_inputs": exc.total,
+        }
     except (ValueError, TypeError, SyntaxError) as exc:
         save(folder / "failure.json", {"type": type(exc).__name__, "error": str(exc)})
         return result
