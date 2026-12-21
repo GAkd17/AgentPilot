@@ -1017,6 +1017,7 @@ class EvolutionTests(unittest.TestCase):
             receipt({"source": "def generate(seed): return ['FR', 'fr', str(seed)]"}),
             receipt({"source": "def generate(seed): return ['NX', 'nx', str(seed)]"}),
             receipt({"source": REFERENCE}),
+            receipt({"source": REFERENCE}),
         ]
 
         def run(project, batch_id, rounds, archive, scores):
@@ -1030,6 +1031,7 @@ class EvolutionTests(unittest.TestCase):
             )
         self.assertEqual(out["candidate"], digest(WEAK))
         self.assertEqual(out["confirmation"]["reason"], "oracle_conflict")
+        self.assertEqual(out["confirmation"]["reference"]["status"], "corroborated")
         self.assertEqual(Path(out["program"]).read_text(), GOOD)
         self.assertEqual((self.root / "conflict/candidate.py").read_text(), WEAK)
         self.assertNotIn("private", self.client.complete.call_args.args[0].prompt)

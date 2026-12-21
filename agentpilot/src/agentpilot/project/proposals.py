@@ -514,6 +514,11 @@ def check_invariant(image, source, development, trials):
         for role in ("program", "grader", "alternative"):
             if "answer" in row.get(role, {}):
                 pairs[key, role] = [row["prediction"]["input"], row[role]["answer"]]
+    return check_pairs(image, source, pairs)
+
+
+def check_pairs(image, source, pairs):
+    """Check anonymous [input, output] pairs and restore their provenance locally."""
     # Equal observations get the same diagnostic, including coincident errors.
     unique = {canonical_json(pair): pair for pair in pairs.values()}
     results = answers(image, source_text(source), "violation", list(unique.values()))

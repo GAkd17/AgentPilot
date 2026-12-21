@@ -22,6 +22,7 @@ from .checks import answers, check_controls, matches
 from .models import DispatchError, InvalidResponse, ask, save
 from .prepare import digest
 from .proposals import SIMULATE
+from .reference import investigate
 from .reliability import SIGN_LEVEL, sign_probability
 
 DRAWS = 256
@@ -160,6 +161,7 @@ def _workloads(project, seeds, spec, exposed, draft, supplement):
     groups = {}
     invalid = {}
     pilots = []
+    diagnostics = {}
 
     def generate(code, sample):
         rows = _stable(image, code, "generate", sample)
@@ -176,6 +178,7 @@ def _workloads(project, seeds, spec, exposed, draft, supplement):
             seeds = list(range(16))
             pilot, issue = generate(code, seeds)
             distinct = {canonical_json(x) for x in pilot}
+            available = distinct - seen
             seen.update(distinct)
             # A broken sampler can appear to run when its only valid output
             # is a repeated fallback. Reject that draft before any scoring.
@@ -187,7 +190,14 @@ def _workloads(project, seeds, spec, exposed, draft, supplement):
                 for r in rows
             ):
                 raise ValueError("incompatible sample")
-            pilots.extend(pilot)
+            # Keep the full interface check even on collisions. Only fresh,
+            # distinct pilots may enter a diagnostic model request.
+            for value, row in zip(pilot, rows, strict=True):
+                key = canonical_json(value)
+                if key in available:
+                    diagnostics[len(pilots)] = (value, row)
+                    available.remove(key)
+                pilots.append(value)
             return pilot
         except (ValueError, TypeError, SyntaxError):
             # Never expose private adapter errors, case contents or labels.
@@ -230,7 +240,7 @@ def _workloads(project, seeds, spec, exposed, draft, supplement):
                 seen.add(key)
         groups[name] = fresh
     supplemented = [name for name, codes in samplers.items() if len(codes) > 1]
-    return groups, invalid, supplemented, pilots
+    return groups, invalid, supplemented, pilots, diagnostics
 
 
 def confirm(client, model, folder, project, original, candidate, exposed):
@@ -312,14 +322,13 @@ def confirm(client, model, folder, project, original, candidate, exposed):
     def validate_oracle(code):
         try:
             check_controls(image, code, snap["controls"])
-            # Check executability on excluded pilots only. Never select an
-            # oracle for agreeing with the active evaluator on new answers.
-            rows = answers(image, code, "reference", pilots)
+            rows = _stable(image, code, "reference", pilots)
             if any(
                 "error" in r or type_issue(spec, suite.goal, "output", r["answer"])
                 for r in rows
             ):
                 raise ValueError("incompatible oracle")
+            return rows
         except ValueError:
             raise ValueError(
                 "The executable failed a control or interface check. The public "
@@ -336,20 +345,37 @@ def confirm(client, model, folder, project, original, candidate, exposed):
         result["reason"] = "invalid_input_check"
         spec = _domain(client, model, folder, suite.goal)
         result["reason"] = "invalid_challenges"
-        groups, invalid, supplemented, pilots = _workloads(
+        groups, invalid, supplemented, pilots, diagnostics = _workloads(
             project, Random(plan["seed"]), spec, exposed, draft, supplement
         )
-        values = [value for group in groups.values() for value in group]
-        result.update(
-            fresh=len(values),
-            sizes={name: len(g) for name, g in groups.items()},
-            invalid_inputs=invalid,
-            supplemented=supplemented,
-        )
-        if not all(groups.values()):
+
+        def record_sizes():
+            sizes = {name: len(group) for name, group in groups.items()}
+            result.update(fresh=sum(sizes.values()), sizes=sizes)
+            return all(sizes.values())
+
+        result.update(invalid_inputs=invalid, supplemented=supplemented)
+        if not record_sizes():
             return result | {"reason": "insufficient_fresh_cases"}
         result["reason"] = "invalid_oracle"
-        oracle, _ = draft("oracle", ORACLE, validate_oracle)
+        oracle, audit = investigate(
+            client, model, folder, image, suite.goal, spec, diagnostics,
+            draft("oracle", ORACLE, validate_oracle), validate_oracle,
+        )
+        save(folder / "reference.json", audit)
+        result["reference"] = audit
+        # Exclude any independently invented witness even when its label
+        # or justification was unusable. Never draw a replacement.
+        if "witness" in audit:
+            for name, group in groups.items():
+                groups[name] = [
+                    x for x in group if digest(canonical_json(x)) != audit["witness"]
+                ]
+            if not record_sizes():
+                return result | {"reason": "insufficient_fresh_cases"}
+
+        # No model calls, repairs or second draws beyond this point.
+        values = [value for group in groups.values() for value in group]
         expected = _stable(image, project.binding, "reference", values)
         independent = _stable(image, oracle, "reference", values)
         save(

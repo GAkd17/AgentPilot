@@ -416,19 +416,48 @@ ordinary ranking throughout.
    previously exposed public inputs and can share up to six differences.
    It filters out controls and comparison cases first. This call sees neither
    output and can decline. Keep both original samplers.
-   Freeze all drafts before drawing 256 private seeds per sampler. Failed
+   Freeze all samplers before drawing 256 private seeds per sampler. Failed
    draws and inputs that violate a cited requirement consume their budget.
    Exclude repeats from pilots, either split, controls, recorded public
    experiments or another workload. A broken input checker blocks publication.
 4. Derive a separate executable reference from the original goal, top-level
    types and unlabeled development inputs. Check controls and verify that the
    reference can run and return the right type on excluded pilots. A repair
-   attempt can use the public interface description for formatting. Preflight
-   never chooses a reference for matching the grader on pilot answers.
+   attempt can use the public interface description for formatting.
+
+   Before scoring, check whether this reference and the active grader
+   disagree on distinct, previously unseen pilot inputs. On a conflict the
+   outer proposer gets one attempt to reconstruct a solution from the goal,
+   the top-level types and up to eight unlabeled pilot inputs. It receives
+   no source code or answers. Check the reconstruction on controls and
+   run it on pilots in both orders. If it reproduces the
+   original reference on every disputed pilot, keep the original. Also keep
+   the original if the reconstruction introduces a disagreement on any
+   previously uncontested pilot.
+
+   If the two independent implementations differ only on disputed pilots,
+   show the proposer both sources in anonymous order and a small set of
+   unlabeled differences. Ask it to identify the faulty assumption, quote
+   the requirement and predict the result of a tiny distinguishing input
+   of its own. The host checks the quote, runs the input checker and tests
+   both implementations twice in isolation. A stable, unique match for the
+   prediction can justify a switch. When the input is legal and executable
+   but the prediction fails to distinguish the sources, the proposer can
+   supply one independent executable check of a necessary condition. It
+   receives no hint about the prediction or results. Run that check on
+   anonymous input and output pairs across all diagnostic pilots in both
+   orders. Only a reproducible violation by one implementation, with no
+   counterevidence against the other, can distinguish them. An abstention,
+   invalid draft or unresolved conflict leaves the original reference in
+   place. Exclude the supplied witness from formal scoring even if its
+   prediction was rejected.
+   Record the decision and frozen source digest in `confirmation/reference.json`.
+   The active grader stays fixed. Agreement can still hide a shared mistake.
+
    Measure both references and programs in forward and reverse order in
    blocks of up to 128 inputs per container. One failed block invalidates
-   the comparison. No model sees the terminal
-   examples or the results. Each workload must supply a gain that both
+   the comparison. No model sees the terminal examples or the results.
+   Each workload must supply a gain that both
    references support. A regression under either reference, a candidate
    exception, an unstable execution or an unusable workload keeps the original.
    A difference between references cannot earn credit.
@@ -455,7 +484,10 @@ an otherwise qualified extension. Terminal confirmation adds an interface
 check with optional clarification and one possible input predicate repair,
 two sampler drafts and one executable
 reference. Each primary draft allows up to three attempts before measurement.
-There can also be one supplemental sampler request per workload. The outer
+There can also be one supplemental sampler request per workload. A pilot
+conflict can add one blind reconstruction, one request for a distinguishing
+example and one optional executable check. There are no additional calls for
+pilot agreement. The outer
 model handles these calls. The costs apply even when publication is withheld.
 Batch limits are not dollar caps. The original prepared
 directory stays unchanged.

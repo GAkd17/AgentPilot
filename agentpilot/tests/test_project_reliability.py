@@ -153,6 +153,9 @@ class ConfirmationTests(unittest.TestCase):
         initial=PROGRAM,
         candidate=GOOD,
         oracle=REFERENCE,
+        reconstruction=None,
+        assessment=None,
+        invariant="",
         exposed=(),
         supplement="",
     ):
@@ -162,12 +165,30 @@ class ConfirmationTests(unittest.TestCase):
                 receipt({"source": "def generate(seed): return " + a}),
                 receipt({"source": "def generate(seed): return " + b}),
                 receipt({"source": oracle}),
+                receipt({"source": reconstruction or oracle}),
             ]
         )
 
         def complete(request):
-            if "public_differences" in json.loads(request.prompt):
+            data = json.loads(request.prompt)
+            if "public_differences" in data:
                 return receipt({"source": supplement})
+            if "cases" in data:
+                if "invariant" in request.response_schema["properties"]:
+                    return receipt({
+                        "requirement": "unique words",
+                        "finding": "Count the distinct input words.",
+                        "invariant": invariant,
+                    })
+                if isinstance(assessment, Exception):
+                    raise assessment
+                return receipt({
+                    "witness": '["z","z"]',
+                    "requirement": "unique words",
+                    "finding": "The repeated word contributes exactly once.",
+                    "verified_output": "1",
+                    **assessment,
+                })
             return next(primary)
 
         self.client.complete.side_effect = complete
@@ -406,6 +427,170 @@ class ConfirmationTests(unittest.TestCase):
         )
         self.assertEqual(result["conflicts"], confirmation.DRAWS)
         self.assertEqual(result["reason"], "insufficient_support")
+
+    def test_only_blind_evidence_can_replace_a_faulty_independent_reference(self):
+        mistaken = "def reference(data): return len(data) if 'z' in data else len(set(data))"
+        result = self.compare(
+            "(['private'] if seed == 0 else ['x','x'] if seed == 1 else "
+            "['z'] * 2 if seed < 16 else ['z',str(seed)] * 2)",
+            "['y'+str(seed)] * 2",
+            oracle=mistaken,
+            reconstruction=REFERENCE,
+            assessment={},
+        )
+        self.assertEqual(result["outcome"], "confirmed")
+        info = result["reference"]
+        self.assertEqual(info["status"], "replaced")
+        self.assertEqual(info["conflicts"], 1)
+        self.assertEqual(info["frozen"], digest(REFERENCE))
+        folder = self.root / "confirmation"
+        self.assertEqual(json.loads((folder / "reference.json").read_text()), info)
+        blind, review = [json.loads(c.args[0].prompt) for c in self.client.complete.call_args_list[-2:]]
+        self.assertEqual(blind, {
+            "goal": GOAL, "input_type": "array", "output_type": "any",
+            "unlabeled_inputs": [["z", "z"]],
+        })
+        self.assertEqual(set(review), {"goal", "sources", "cases"})
+        self.assertEqual(set(review["sources"]), {mistaken, REFERENCE})
+        self.assertEqual(review["cases"], [["z", "z"]])
+        for secret in (PROGRAM, GOOD, "private", ADAPTER, CONTRACT):
+            self.assertNotIn(secret, str(review))
+        cases = json.loads((folder / "cases.json").read_text())
+        self.assertEqual(cases["oracle"], cases["expected"])
+
+    def test_cannot_choose_an_echo_of_the_grader_without_a_verified_witness(self):
+        self.project.binding = ADAPTER.replace(
+            "return len(set(data))", "return len(data) if 'z' in data else len(set(data))"
+        )
+        echo = "def reference(data): return len(data) if 'z' in data else len(set(data))"
+        for index, response in enumerate((
+            {}, {"verified_output": ""}, {"verified_output": "3"}, {"verified_output": "true"},
+            {"verified_output": "2", "requirement": "invented"},
+            {"verified_output": "2", "witness": "not supplied"},
+        )):
+            with self.subTest(response=response):
+                self.root = self.root / str(index)
+                self.root.mkdir()
+                result = self.compare(
+                    "['z'] * 2 if seed < 16 else ['z',str(seed)] * 2",
+                    "['y'+str(seed)] * 2",
+                    initial=GOOD,
+                    candidate=PROGRAM,
+                    reconstruction=echo,
+                    assessment=response,
+                )
+                audit = result["reference"]
+                self.assertEqual(audit["status"], "unresolved" if response else "retained")
+                self.assertEqual(audit["frozen"], digest(REFERENCE))
+                self.assertEqual(result["reason"], "oracle_conflict")
+
+    def test_invalid_reconstruction_gets_no_retries_or_control_hints(self):
+        result = self.compare(
+            "['z',str(seed)] * 2", "['y'+str(seed)] * 2",
+            oracle="def reference(data): return 42 if 'z' in data else len(set(data))",
+            reconstruction="def reference(data): return 42",
+        )
+        self.assertEqual(result["reference"]["status"], "invalid_reconstruction")
+        self.assertEqual(self.client.complete.call_count, 5)
+        self.assertEqual(result["reason"], "insufficient_support")
+
+    def test_inconclusive_prediction_can_use_an_independent_executable_check(self):
+        result = self.compare(
+            "['z',str(seed)] * 2", "['y'+str(seed)] * 2",
+            oracle="def reference(data): return 42 if 'z' in data else len(set(data))",
+            reconstruction=REFERENCE,
+            assessment={"witness": '["same"]'},
+            invariant=(
+                "def violation(pair):\n"
+                "    if pair[1] > len(pair[0]): return 'more words than inputs'"
+            ),
+        )
+        audit = result["reference"]
+        self.assertEqual(result["outcome"], "confirmed")
+        self.assertEqual(audit["status"], "replaced")
+        self.assertEqual(len(audit["violations"]), 16)
+        prompt, check = [c.args[0] for c in self.client.complete.call_args_list[-2:]]
+        self.assertEqual(prompt.prompt, check.prompt)
+        self.assertNotIn("same", check.prompt)
+        self.assertNotIn("private", check.prompt)
+
+    def test_invariant_cannot_change_reference_by_role_or_rejecting_both(self):
+        for i, invariant in enumerate((
+            "def violation(pair): return 'reject all'",
+            (
+                "seen = 0\ndef violation(pair):\n    global seen\n    seen += 1\n"
+                "    if seen % 2: return 'position'"
+            ),
+            "def violation(pair): raise ValueError('no evidence')",
+        )):
+            with self.subTest(invariant=invariant):
+                self.root = self.root / str(i)
+                self.root.mkdir()
+                result = self.compare(
+                    "['z',str(seed)] * 2", "['y'+str(seed)] * 2",
+                    oracle="def reference(data): return 42 if 'z' in data else len(set(data))",
+                    reconstruction=REFERENCE,
+                    assessment={"verified_output": "7"},
+                    invariant=invariant,
+                )
+                self.assertEqual(result["reference"]["status"], "unresolved")
+                self.assertEqual(result["outcome"], "held")
+
+    def test_reconstruction_cannot_trade_a_known_disagreement_for_a_new_one(self):
+        result = self.compare(
+            "['z',str(seed)] * 2", "['y',str(seed)] * 2",
+            oracle="def reference(data): return 42 if 'z' in data else len(set(data))",
+            reconstruction="def reference(data): return 42 if 'y' in data else len(set(data))",
+        )
+        self.assertEqual(result["reference"]["status"], "new_conflict")
+        self.assertEqual(self.client.complete.call_count, 5)
+        self.assertEqual(result["outcome"], "held")
+
+    def test_even_a_rejected_witness_is_excluded_from_formal_credit(self):
+        result = self.compare(
+            "['z',str(seed)] * 2",
+            "['pilot'] if seed < 16 else ['coincidence'] * 2",
+            oracle="def reference(data): return 42 if 'z' in data else len(set(data))",
+            reconstruction=REFERENCE,
+            assessment={"witness": '["coincidence","coincidence"]'},
+        )
+        self.assertEqual(result["reference"]["status"], "unresolved")
+        self.assertEqual(result["sizes"]["stress"], 0)
+        self.assertEqual(result["reason"], "insufficient_fresh_cases")
+        self.assertFalse((self.root / "confirmation" / "cases.json").exists())
+
+    def test_only_protected_or_exposed_disagreements_never_trigger_investigation(self):
+        result = self.compare(
+            "['b','a','b'] if seed < 16 else ['a'+str(seed)] * 2",
+            "['trial'] * 2 if seed < 16 else ['b'+str(seed)] * 2",
+            exposed=[canonical_json(["trial", "trial"])],
+            oracle=(
+                "def reference(data): "
+                "return 42 if data in (['b','a','b'], ['trial','trial']) else len(set(data))"
+            ),
+        )
+        self.assertEqual(result["reference"]["pilots"], 0)
+        self.assertEqual(result["reference"]["status"], "unchallenged")
+        self.assertEqual(self.client.complete.call_count, 4)
+        self.assertEqual(result["outcome"], "confirmed")
+
+    def test_formal_conflict_never_reopens_reference_selection(self):
+        result = self.compare(
+            "['a' if seed < 16 else 'z',str(seed)] * 2", "['y'+str(seed)] * 2",
+            oracle="def reference(data): return len(data) if 'z' in data else len(set(data))",
+        )
+        self.assertEqual(result["reason"], "oracle_conflict")
+        self.assertEqual(result["reference"]["status"], "unchallenged")
+        self.assertEqual(self.client.complete.call_count, 4)
+
+    def test_uncertain_assessment_charge_stops_before_scoring(self):
+        with self.assertRaises(DispatchError):
+            self.compare(
+                "['z',str(seed)] * 2", "['y'+str(seed)] * 2",
+                oracle="def reference(data): return 42 if 'z' in data else len(set(data))",
+                reconstruction=REFERENCE, assessment=DispatchError("pending"),
+            )
+        self.assertFalse((self.root / "confirmation" / "cases.json").exists())
 
     def test_single_frozen_comparison_exposes_no_candidate_or_private_example(self):
         result = self.compare("['u'+str(seed)] * 2", "['v'+str(seed)] * 2")
