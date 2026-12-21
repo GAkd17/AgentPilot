@@ -26,6 +26,7 @@ from rsi_arena.transport import (
 
 if TYPE_CHECKING:
     from rsi_arena.manifests import SampleSlot
+    from rsi_arena.open_learning_runner import OpenLearningRunner
     from rsi_arena.service import ArenaService
 
 ARENA_SOCKET_ENV = "RSI_ARENA_SOCKET_PATH"
@@ -110,7 +111,7 @@ class _Transport(Protocol):
 
 
 class _DirectTransport:
-    def __init__(self, service: ArenaService) -> None:
+    def __init__(self, service: ArenaService | OpenLearningRunner) -> None:
         self.service = service
 
     def request(self, request: ArenaRequest) -> ArenaResponse:
@@ -333,7 +334,7 @@ class ArenaClient:
     @classmethod
     def from_service(
         cls,
-        service: ArenaService,
+        service: ArenaService | OpenLearningRunner,
         *,
         client_state_dir: Path | None = None,
     ) -> "ArenaClient":
@@ -370,9 +371,42 @@ class ArenaClient:
         )
 
     def context(self) -> ArenaResult:
-        response = self._request("context", {})
+        return self._terminal_result("context", {})
+
+    def run_learning_task(
+        self, benchmark_id: str, task_id: str, *, request_key: str
+    ) -> ArenaResult:
+        """Run one training task and return its receipt, reusing the key on retry."""
+        return self._terminal_result(
+            "learning.run",
+            {
+                "benchmark_id": bounded_opaque_id(benchmark_id, "benchmark_id"),
+                "task_id": bounded_opaque_id(task_id, "task_id"),
+                "request_key": bounded_opaque_id(request_key, "request_key"),
+            },
+        )
+
+    def learning_feedback(self, benchmark_id: str, run_id: str) -> ArenaResult:
+        return self._terminal_result(
+            "learning.feedback",
+            {
+                "benchmark_id": bounded_opaque_id(benchmark_id, "benchmark_id"),
+                "run_id": bounded_opaque_id(run_id, "run_id"),
+            },
+        )
+
+    def finish_learning(self, checkpoint: str | None = None) -> ArenaResult:
+        payload = (
+            {"checkpoint": bounded_opaque_id(checkpoint, "checkpoint")}
+            if checkpoint is not None
+            else {}
+        )
+        return self._terminal_result("learning.finish", payload)
+
+    def _terminal_result(self, op: str, payload: Mapping[str, object]) -> ArenaResult:
+        response = self._request(op, payload)
         if response.state != "TERMINAL" or response.result is None:
-            raise ArenaClientTransportError("Arena context response is invalid")
+            raise ArenaClientTransportError(f"Arena {op} response is invalid")
         return response.result
 
     def start_attempt(

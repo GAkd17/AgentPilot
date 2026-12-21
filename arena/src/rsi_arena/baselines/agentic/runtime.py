@@ -13,8 +13,10 @@ One continued session per run:
    secondary cap. Search, development, and candidate evaluation spend share
    the same durable budget authority.
 
-Arena-owned Codex campaigns resume the same native session until the
-resolved attempt cap reaches terminal state or the wall clock expires. Claude keeps
+Standard Codex campaigns resume the same native session until the
+resolved attempt cap reaches terminal state or the wall clock expires.
+Open learning uses an explicit finish or operator stop in place of these
+two limits and retries consecutive Judge failures. Claude keeps
 its configured native resume/cost/segment valves while using the same Arena
 submit service.
 DSH projects the same loop onto the official SDK ``Session.run`` lifecycle;
@@ -30,10 +32,11 @@ import json
 import math
 import time
 import uuid
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from types import MappingProxyType
-from typing import Mapping, Optional, Protocol
+from typing import TYPE_CHECKING, Optional, Protocol, cast
 
 from rsi_arena.baselines.agentic.session import (
     CliMethodSessionConfig,
@@ -45,8 +48,12 @@ from rsi_arena.common import UsageLedger
 from rsi_arena.run_layout import (
     RUN_RESULT_SCHEMA,
     RunValidationError,
+    atomic_write_json,
     read_jsonl,
 )
+
+if TYPE_CHECKING:
+    from rsi_arena.open_learning_runner import OpenLearningRunner
 
 MAX_RESUMES = 100  # EdgeBench MAX_RESUMES
 MIN_SEGMENT_S = 1.0  # EdgeBench MIN_RUNTIME_FOR_RESUME
@@ -196,6 +203,7 @@ class AgenticRunConfig:
     # Codex process-restart resume reuses its run-private CLI home and starts
     # raw trajectory output at this next ordinal. Other adapters leave it None.
     resume_segment_ordinal: Optional[int] = None
+    open_learning: bool = False
 
 
 def resolve_cli_method_session_config(
@@ -249,6 +257,7 @@ def resolve_cli_method_session_config(
         run_kind=config.run_kind,
         session_id=config.session_id,
         resume_segment_ordinal=config.resume_segment_ordinal,
+        open_learning=config.open_learning,
     )
 
 
@@ -257,9 +266,7 @@ class RunResult:
     # budget_exhausted | cost_unverified | wall_exhausted | systematic_failure
     # | resume_cap.
     # Arena-owned campaigns additionally use attempt_cap_exhausted.
-    # There is no "agent finished" reason on purpose: with the Stop hook a
-    # session cannot end voluntarily, so every exit is resumed until a cap
-    # or valve fires.
+    # Open learning also uses judge_finish, user_stop or judge_process_failed.
     stop_reason: str
     n_segments: int = 0
     resume_count: int = 0
@@ -284,6 +291,10 @@ class RunResult:
     total_cost_usd: Optional[float] = None
     wall_seconds: float = 0.0
     segments: list[dict] = field(default_factory=list)
+
+    @property
+    def search_completed(self) -> bool:
+        return self.stop_reason in {"attempt_cap_exhausted", "judge_finish"}
 
 
 @dataclass(frozen=True)
@@ -333,6 +344,9 @@ class NativeSessionRunner:
         self._config = config
         self._ledger = ledger
         self._arena_runner = arena_runner
+        self._learning = (
+            cast("OpenLearningRunner", arena_runner) if config.open_learning else None
+        )
         self._run_dir = Path(config.run_dir)
         self._run_dir.mkdir(parents=True, exist_ok=True)
         self._separate_trusted_dir = config.trusted_dir is not None
@@ -414,10 +428,38 @@ class NativeSessionRunner:
 
     # -- main loop -----------------------------------------------------------
 
+    def _learning_reason(self) -> str | None:
+        if self._learning is None:
+            return None
+        decision = self._learning.learning_decision
+        return decision["completion_reason"] if decision else None
+
     def run(self) -> RunResult:
         config = self._config
         early_started = time.monotonic()
         server = _ArenaSubmitMonitor(self._arena_runner)
+        decision = self._learning.learning_decision if self._learning else None
+        if decision is not None:
+            terminal = decision["completion_reason"]
+            # A resume after finish/stop must never start a new Judge or replace
+            # its final segment and accounting history with an empty invocation.
+            previous = self._stored_result()
+            if (
+                previous is not None
+                and previous.get("stop_reason") == terminal
+                and previous.get("learning") == decision
+            ):
+                return RunResult(
+                    **{f.name: previous[f.name] for f in fields(RunResult)}
+                )
+            cost, status = self._stored_search_cost_summary()
+            return self._finish_result(
+                RunResult(stop_reason=terminal),
+                server=server,
+                started=early_started,
+                search_cost_usd=cost,
+                search_cost_status=status,
+            )
         budget_cost, budget_status = self._budget_accounting()
         if config.budget_usd is not None and (
             budget_status != "reported"
@@ -438,7 +480,7 @@ class NativeSessionRunner:
                 search_cost_usd=search_cost_usd,
                 search_cost_status=search_cost_status,
             )
-        if server.attempt_cap_exhausted:
+        if not config.open_learning and server.attempt_cap_exhausted:
             search_cost_usd, search_cost_status = self._stored_search_cost_summary()
             return self._finish_result(
                 RunResult(stop_reason="attempt_cap_exhausted"),
@@ -469,7 +511,11 @@ class NativeSessionRunner:
 
         try:
             while True:
-                remaining_wall = config.wall_budget_s - (time.monotonic() - started)
+                remaining_wall = (
+                    math.inf
+                    if config.open_learning
+                    else config.wall_budget_s - (time.monotonic() - started)
+                )
                 if remaining_wall <= 0:
                     result.stop_reason = "wall_exhausted"
                     break
@@ -480,6 +526,9 @@ class NativeSessionRunner:
                         wall_deadline=time.monotonic() + remaining_wall,
                         attempt_cap_exhausted=lambda: server.attempt_cap_exhausted,
                         completion_grace_s=_ARENA_RESPONSE_COMPLETION_GRACE_S,
+                        learning_reason=self._learning_reason
+                        if config.open_learning
+                        else None,
                     ),
                 )
                 if interval.cost_usd is not None:
@@ -487,6 +536,10 @@ class NativeSessionRunner:
                 result.segments.append(interval.segment_record())
                 result.n_segments += 1
 
+                terminal = self._learning_reason()
+                if terminal:
+                    result.stop_reason = terminal
+                    break
                 if interval.timed_out:
                     try:
                         server.stop_admission()
@@ -499,7 +552,7 @@ class NativeSessionRunner:
                 if interval_failure is not None:
                     result.stop_reason = interval_failure
                     break
-                if server.attempt_cap_exhausted:
+                if not config.open_learning and server.attempt_cap_exhausted:
                     result.stop_reason = "attempt_cap_exhausted"
                     break
                 if config.budget_usd is not None:
@@ -548,12 +601,10 @@ class NativeSessionRunner:
             else self._run_dir / "result.json"
         )
 
-    def _stored_search_cost_summary(self) -> tuple[Optional[float], str]:
-        """Recover only a schema- and run-bound durable search-cost summary."""
-
+    def _stored_result(self) -> Mapping[str, object] | None:
         path = self._result_path()
         if not path.exists():
-            return None, "missing"
+            return None
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, json.JSONDecodeError) as exc:
@@ -565,7 +616,14 @@ class NativeSessionRunner:
             or payload.get("run_id") != self._run_id
         ):
             raise RunValidationError("agentic run result identity changed")
+        return payload
 
+    def _stored_search_cost_summary(self) -> tuple[float | None, str]:
+        """Recover only a schema- and run-bound durable search-cost summary."""
+
+        payload = self._stored_result()
+        if payload is None:
+            return None, "missing"
         status = payload.get("search_cost_status")
         if status not in {"reported", "missing", "unverified"}:
             raise RunValidationError("agentic run result search cost is malformed")
@@ -632,6 +690,10 @@ class NativeSessionRunner:
         )
         result.wall_seconds = time.monotonic() - started
         result_path = self._result_path()
+        # A request can complete while the server drains after a CLI exit.
+        decision = self._learning.learning_decision if self._learning else None
+        if decision is not None:
+            result.stop_reason = decision["completion_reason"]
         result_payload = {
             "schema": RUN_RESULT_SCHEMA,
             "run_id": self._run_id,
@@ -640,8 +702,12 @@ class NativeSessionRunner:
                 str(result.best_snapshot) if result.best_snapshot else None
             ),
         }
-        result_path.parent.mkdir(parents=True, exist_ok=True)
-        result_path.write_text(json.dumps(result_payload, indent=2, default=str))
+        if self._learning is not None:
+            result_payload["learning"] = decision
+            result_payload["budget_observations"] = self._learning.budget_observations(
+                self._config.wall_budget_s
+            )
+        atomic_write_json(result_path, result_payload)
         return result
 
 

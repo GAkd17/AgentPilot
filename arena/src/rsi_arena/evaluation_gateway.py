@@ -692,6 +692,17 @@ class TrustedEvaluationGateway:
                 "candidate commit has an unexpected ancestor identity"
             )
 
+    def release(self, candidate: GatewayCandidate) -> None:
+        """Retire a temporary capability after all users of its checkout finish."""
+        with self._issue_lock:
+            if self._issued.get(candidate.issue_id) is not candidate:
+                raise GatewayCandidateRequired(
+                    "candidate checkout is not owned by this gateway"
+                )
+            del self._issued[candidate.issue_id]
+        with self._git_lock:
+            self._manager.remove(candidate.checkout_path)
+
     @contextmanager
     def fresh_checkout(self, candidate: GatewayCandidate) -> Iterator[Path]:
         """Yield one disposable detached checkout of an issued commit."""

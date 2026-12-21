@@ -29,6 +29,8 @@ from .integration import (
     TrustedResolvedCampaignConfig,
 )
 from .manifests import SampleSlot
+from .open_learning import open_learning_profile
+from .open_learning_runner import OpenLearningRunner
 from .service import ArenaService
 from .session_spine import SessionSpine
 
@@ -542,9 +544,13 @@ def _compose_existing_owners(
         workspace=workspace,
         cwd=cwd,
         candidate_root=candidate_root,
-        arena_runner=ArenaAgenticRunner(
-            service,
-            request_service=TrustedAttemptBoundary(service, trusted_slots),
+        arena_runner=(
+            OpenLearningRunner(service)
+            if open_learning_profile(resolved)
+            else ArenaAgenticRunner(
+                service,
+                request_service=TrustedAttemptBoundary(service, trusted_slots),
+            )
         ),
         benchmark_packages=packages,
     )

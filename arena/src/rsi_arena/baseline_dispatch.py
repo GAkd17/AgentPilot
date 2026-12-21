@@ -11,6 +11,7 @@ from typing import Any
 from .baseline_registry import BASELINE_REGISTRY, BaselineRegistration
 from .experiment import JSONObject, read_experiment, resolve_experiment
 from .manifests import CampaignFreeze
+from .open_learning import open_learning_profile
 
 
 class BaselineDispatchError(ValueError):
@@ -73,6 +74,8 @@ def _registration(
         raise BaselineDispatchError(
             f"selected baseline {baseline!r} disagrees with campaign method {method!r}"
         )
+    if open_learning_profile(resolved) and baseline != "codex":
+        raise BaselineDispatchError("open_learning requires the native codex baseline")
     return resolved, registration
 
 
@@ -85,6 +88,19 @@ def _load_entrypoint(
     return entrypoint
 
 
+def _auto_submit(
+    resolved: JSONObject, result: Any, run_root: str | os.PathLike[str]
+) -> None:
+    if (
+        open_learning_profile(resolved)
+        and getattr(result, "stop_reason", None) == "judge_finish"
+        and resolved["arena"].get("held_out_submission") == "auto"
+    ):
+        from .held_out_roster import run_held_out_roster
+
+        run_held_out_roster(Path(run_root))
+
+
 def launch_baseline(
     baseline: str,
     experiment: Mapping[str, object],
@@ -95,11 +111,13 @@ def launch_baseline(
     """Validate campaign ownership and invoke a native new-run entrypoint."""
 
     resolved, registration = _registration(baseline, experiment)
-    return _load_entrypoint(registration, registration.launch)(
+    result = _load_entrypoint(registration, registration.launch)(
         resolved,
         run_root=run_root,
         workspace_root=workspace_root,
     )
+    _auto_submit(resolved, result, run_root)
+    return result
 
 
 def resume_baseline(
@@ -111,7 +129,9 @@ def resume_baseline(
 
     experiment = read_experiment(Path(run_root))
     _resolved, registration = _registration(baseline, experiment)
-    return _load_entrypoint(registration, registration.resume)(run_root=run_root)
+    result = _load_entrypoint(registration, registration.resume)(run_root=run_root)
+    _auto_submit(_resolved, result, run_root)
+    return result
 
 
 __all__ = [

@@ -19,10 +19,11 @@ import stat
 import threading
 import time
 import uuid
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
-from typing import Mapping, Protocol, Sequence
+from typing import Protocol
 
 from rsi_arena.common import ROLES, UsageLedger, snapshot_worktree
 from rsi_arena.run_layout import (
@@ -1313,6 +1314,7 @@ class RunScopedDevelopmentOperations:
                 observed = dict(matching[0])
                 observed.pop("ordinal", None)
                 observed.pop("delivered_at", None)
+                observed.pop("delivered_at", None)
                 if len(matching) != 1 or observed != expected:
                     raise RunValidationError(
                         "native development delivery binding changed"
@@ -1456,6 +1458,7 @@ class RunScopedDevelopmentOperations:
                     "benchmark_id": self.benchmark_id,
                     "task_id": material.task_id,
                     "material": dict(material.task),
+                    "artifact_paths": [item.path for item in material.artifacts],
                 }
             )
             for artifact in material.artifacts:
@@ -1507,14 +1510,41 @@ class RunScopedDevelopmentOperations:
                 task_ids=self.frozen_task_ids,
             )
 
+    def learning_publication(self, evaluation_id: str) -> Path:
+        if not re.fullmatch(r"development-evaluation-[0-9a-f]{32}", evaluation_id):
+            raise RunValidationError("invalid learning evaluation ID")
+        return self._publication_root / evaluation_id
+
+    def run_learning_task(
+        self,
+        task_id: str,
+        evaluation_id: str,
+        freeze: Callable[[Path], str],
+    ) -> DevelopmentResult:
+        """Archive the exact stable view sent to the single-task solver."""
+        with self._lock:
+            if task_id not in self._task_id_set:
+                raise RunValidationError("unknown training task")
+            if self.learning_publication(evaluation_id).exists():
+                raise RunValidationError("training evaluation already exists")
+            return self._execute(
+                (task_id,),
+                candidate_root=self.candidate_root,
+                allow_safe_symlinks=True,
+                evaluation_id=evaluation_id,
+                freeze=freeze,
+            )
+
     def _execute(
         self,
         task_ids: tuple[str, ...],
         *,
         candidate_root: Path,
         allow_safe_symlinks: bool = False,
+        evaluation_id: str | None = None,
+        freeze: Callable[[Path], str] | None = None,
     ) -> DevelopmentResult:
-        evaluation_id = f"development-evaluation-{uuid.uuid4().hex}"
+        evaluation_id = evaluation_id or f"development-evaluation-{uuid.uuid4().hex}"
         view_id = f"development-view-{uuid.uuid4().hex}"
         view = self._views_root / view_id
         try:
@@ -1523,6 +1553,7 @@ class RunScopedDevelopmentOperations:
                 view,
                 allow_safe_symlinks=allow_safe_symlinks,
             )
+            checkpoint = freeze(view) if freeze else None
             execution = self.adapter.execute(
                 view,
                 task_ids,
@@ -1538,6 +1569,7 @@ class RunScopedDevelopmentOperations:
                 view_id=view_id,
                 task_ids=task_ids,
                 execution=execution,
+                checkpoint=checkpoint,
             )
             return DevelopmentResult(
                 execution.outcome,
@@ -1554,6 +1586,7 @@ class RunScopedDevelopmentOperations:
         view_id: str,
         task_ids: tuple[str, ...],
         execution: DevelopmentExecution,
+        checkpoint: str | None = None,
     ) -> Path | None:
         result_bytes = _json_bytes(
             {
@@ -1567,7 +1600,8 @@ class RunScopedDevelopmentOperations:
                 "task_ids": list(task_ids),
                 "stable_code_view": {
                     "view_id": view_id,
-                    "durable_candidate": False,
+                    "durable_candidate": checkpoint is not None,
+                    **({"candidate_version": checkpoint} if checkpoint else {}),
                 },
                 "result": dict(execution.result),
             }
@@ -2034,6 +2068,7 @@ class RunScopedDevelopmentOperations:
             if matching:
                 observed = dict(matching[0])
                 observed.pop("ordinal", None)
+                observed.pop("delivered_at", None)
                 if len(matching) != 1 or observed != expected:
                     raise RunValidationError("development delivery binding changed")
                 return

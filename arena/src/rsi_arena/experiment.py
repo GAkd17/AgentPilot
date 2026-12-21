@@ -222,7 +222,32 @@ def resolve_experiment(source: Mapping[str, object]) -> JSONObject:
         )
 
     arena = _mapping_field(resolved, "arena", label="experiment")
-    _require_exact_fields(arena, _ARENA_FIELDS, label="arena")
+    arena_fields = _ARENA_FIELDS
+    if baseline["config"].get("profile") == "open_learning":
+        targets = {"candidate_cap", "rollout_cap", "token_cap"}
+        arena_fields = arena_fields | targets | {"held_out_submission"}
+        for field in targets:
+            value = arena.get(field)
+            if field in arena and (type(value) is not int or value < 1):
+                raise ExperimentDocumentError(
+                    f"arena.{field} must be a positive integer"
+                )
+        if "wall_seconds" in arena and (
+            type(arena["wall_seconds"]) not in (float, int)
+            or arena["wall_seconds"] <= 0
+        ):
+            raise ExperimentDocumentError("arena.wall_seconds must be positive")
+        if arena.get("held_out_submission") == "auto" and any(
+            item["name"] == "trading" for item in resolved["benchmarks"]
+        ):
+            raise ExperimentDocumentError(
+                "Trading requires manual validation before held-out testing"
+            )
+        if arena.get("held_out_submission", "manual") not in ("manual", "auto"):
+            raise ExperimentDocumentError(
+                "arena.held_out_submission must be manual or auto"
+            )
+    _require_exact_fields(arena, arena_fields, label="arena")
     execution = _mapping_field(resolved, "execution", label="experiment")
     _require_exact_fields(execution, _EXECUTION_FIELDS, label="execution")
     if "source" in resolved:

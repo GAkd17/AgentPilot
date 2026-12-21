@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -25,7 +24,8 @@ from .launcher import (
     ARENA_RUN_ROOT_ENV,
     ARENA_WORKSPACE_ENV,
 )
-from .run_layout import RunValidationError
+from .open_learning_runner import OpenLearningRunner
+from .run_layout import RunValidationError, atomic_write_json
 from .runner import ArenaSession
 
 if TYPE_CHECKING:
@@ -61,20 +61,17 @@ def _open_composed_session(
             "native session paths escaped the composed run"
         ) from exc
 
+    learning_runner = (
+        composition.arena_runner
+        if isinstance(composition.arena_runner, OpenLearningRunner)
+        else None
+    )
     client = ArenaClient.from_service(
-        composition.service,
+        learning_runner or composition.service,
         client_state_dir=state_directory / "native-client",
     )
     context_path = context_parent / "context.json"
-    context_path.write_text(
-        json.dumps(
-            client.context().as_dict(),
-            sort_keys=True,
-            separators=(",", ":"),
-        )
-        + "\n",
-        encoding="utf-8",
-    )
+    atomic_write_json(context_path, client.context().as_dict())
     return ArenaSession(
         service=composition.service,
         spine=composition.spine,
@@ -87,6 +84,7 @@ def _open_composed_session(
         usage_sink=composition.usage_ledger,
         trajectory_sink=composition.spine.recorder,
         event_sink=composition.spine.recorder,
+        learning_runner=learning_runner,
     )
 
 

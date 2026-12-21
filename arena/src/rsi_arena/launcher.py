@@ -107,6 +107,15 @@ def _execute_resolved_command(
     references = baseline["env"]
     assert isinstance(references, dict)
 
+    from .open_learning_runner import OpenLearningRunner
+
+    learning = composition.arena_runner
+    if (
+        isinstance(learning, OpenLearningRunner)
+        and learning.learning_decision is not None
+    ):
+        return subprocess.CompletedProcess(argv, 0)
+
     client_environment = composition.start_client()
     try:
         child_environment = _command_environment(
@@ -115,7 +124,7 @@ def _execute_resolved_command(
             composition=composition,
             client_environment=client_environment,
         )
-        return subprocess.run(
+        completed = subprocess.run(
             argv,
             cwd=composition.cwd,
             env=child_environment,
@@ -125,6 +134,33 @@ def _execute_resolved_command(
         )
     finally:
         composition.stop_client()
+
+    if isinstance(learning, OpenLearningRunner):
+        from .run_layout import atomic_write_json
+
+        decision = learning.learning_decision
+        arena = resolved["arena"]
+        atomic_write_json(
+            composition.layout.root / "results" / "run-result.json",
+            {
+                "run_id": composition.layout.run_id,
+                "returncode": completed.returncode,
+                "learning": decision,
+                "budget_observations": learning.budget_observations(
+                    arena.get("wall_seconds")
+                ),
+            },
+        )
+        if (
+            completed.returncode == 0
+            and decision
+            and decision["completion_reason"] == "judge_finish"
+            and arena.get("held_out_submission") == "auto"
+        ):
+            from .held_out_roster import run_held_out_roster_for_composition
+
+            run_held_out_roster_for_composition(composition)
+    return completed
 
 
 def launch_command(

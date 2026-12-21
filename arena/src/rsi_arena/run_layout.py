@@ -2705,14 +2705,14 @@ class RunRecorder:
                     "candidate_identity_source": "native_candidate_id",
                     "candidate_occurrence_ordinal": ordinal,
                 }
-                for field in (
+                for attribute in (
                     "gateway_commit_sha",
                     "gateway_root_commit_sha",
                     "artifact_commit_sha",
                 ):
-                    value = getattr(existing_artifact, field)
+                    value = getattr(existing_artifact, attribute)
                     if value is not None:
-                        extra[field] = value
+                        extra[attribute] = value
                 return self._record_candidate(
                     native_candidate_id=native_candidate_id,
                     snapshot_digest=snapshot_digest,
@@ -2726,6 +2726,47 @@ class RunRecorder:
                     extra=extra,
                 )
 
+            artifact = self.store_git_artifact(
+                repo,
+                artifact_candidate_id,
+                tree=tree,
+                commit=commit,
+                gateway_root=gateway_root,
+            )
+            return self._record_candidate(
+                native_candidate_id=native_candidate_id,
+                snapshot_digest=snapshot_digest,
+                artifact_digest=artifact["artifact_digest"],
+                store_path=self.layout.root / artifact["store_ref"],
+                role=role,
+                parent_candidate_id=parent_candidate_id,
+                caused_by_event_id=caused_by_event_id,
+                attempt_id=bound_attempt_id,
+                candidate_id=candidate_id,
+                extra={
+                    "gateway_commit_sha": commit,
+                    "gateway_root_commit_sha": gateway_root,
+                    "artifact_commit_sha": artifact["artifact_commit_sha"],
+                    "tree_sha": tree,
+                    "pinned_ref": artifact["pinned_ref"],
+                    "candidate_identity_mode": "run_scoped_occurrence_ordinal",
+                    "candidate_identity_source": "native_candidate_id",
+                    "candidate_occurrence_ordinal": ordinal,
+                },
+            )
+
+    def store_git_artifact(
+        self,
+        repo: Path,
+        artifact_candidate_id: str,
+        *,
+        tree: str,
+        commit: str,
+        gateway_root: str,
+    ) -> dict[str, str]:
+        """Persist an admitted Git tree without allocating an attempt or evaluation."""
+        _segment(artifact_candidate_id, "artifact_candidate_id")
+        with self._lock:
             pinned_ref = f"refs/rsi-arena/candidates/{artifact_candidate_id}"
             path = (
                 self.layout.root
@@ -2814,27 +2855,16 @@ class RunRecorder:
                 gateway_commit_sha=commit,
                 gateway_root_commit_sha=gateway_root,
             )
-            return self._record_candidate(
-                native_candidate_id=native_candidate_id,
-                snapshot_digest=snapshot_digest,
-                artifact_digest=artifact_digest,
-                store_path=path,
-                role=role,
-                parent_candidate_id=parent_candidate_id,
-                caused_by_event_id=caused_by_event_id,
-                attempt_id=bound_attempt_id,
-                candidate_id=candidate_id,
-                extra={
-                    "gateway_commit_sha": commit,
-                    "gateway_root_commit_sha": gateway_root,
-                    "artifact_commit_sha": artifact_commit,
-                    "tree_sha": tree,
-                    "pinned_ref": pinned_ref,
-                    "candidate_identity_mode": "run_scoped_occurrence_ordinal",
-                    "candidate_identity_source": "native_candidate_id",
-                    "candidate_occurrence_ordinal": ordinal,
-                },
-            )
+            return {
+                "artifact_kind": "git_bundle",
+                "artifact_digest": artifact_digest,
+                "store_ref": path.relative_to(self.layout.root).as_posix(),
+                "pinned_ref": pinned_ref,
+                "tree_sha": tree,
+                "gateway_commit_sha": commit,
+                "gateway_root_commit_sha": gateway_root,
+                "artifact_commit_sha": artifact_commit,
+            }
 
     def _bind_native_candidate_occurrence(
         self,
