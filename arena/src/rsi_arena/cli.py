@@ -37,7 +37,7 @@ def _add_run_set_parser(
     _json_option(run_set)
 
 
-def _parser() -> argparse.ArgumentParser:
+def _parser(*, client_only: bool = False) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="rsi-arena")
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -59,6 +59,13 @@ def _parser() -> argparse.ArgumentParser:
     result.add_argument("--occurrence-key", required=True)
     result.add_argument("--wait", action="store_true", required=True)
     _json_option(result)
+
+    # The staged client contains only the transport and public commands.
+    if client_only:
+        return parser
+    from .benchmarks.polymarket.operator import add_commands as add_polymarket_news
+
+    add_polymarket_news(commands)
 
     launch = commands.add_parser("launch", help="launch a generic command experiment")
     source = launch.add_mutually_exclusive_group(required=True)
@@ -91,6 +98,21 @@ def _parser() -> argparse.ArgumentParser:
     baseline_resume = baseline_commands.add_parser("resume")
     baseline_resume.add_argument("--baseline", choices=BASELINE_REGISTRY, required=True)
     baseline_resume.add_argument("--run-root", type=Path, required=True)
+    stop = baseline_commands.add_parser("stop", help="stop an Open Learning Judge")
+    stop.add_argument("--run-root", type=Path, required=True)
+    final = commands.add_parser(
+        "held-out", help="compare the nominated solver with the seed"
+    )
+    final.add_argument("--run-root", type=Path, required=True)
+    _json_option(final)
+    export = commands.add_parser(
+        "export-candidate", help="restore a frozen solver into a new directory"
+    )
+    export.add_argument("--run-root", type=Path, required=True)
+    export.add_argument(
+        "--checkpoint", help="seed or a frozen version (defaults to the nomination)"
+    )
+    export.add_argument("--output", type=Path, required=True)
     return parser
 
 
@@ -126,12 +148,40 @@ def _benchmark_tasks(
     return result
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = _parser()
+def main(argv: Sequence[str] | None = None, *, client_only: bool = False) -> int:
+    parser = _parser(client_only=client_only)
     args = parser.parse_args(argv)
+    if args.command == "polymarket-news":
+        from .benchmarks.polymarket.operator import run
+
+        try:
+            return run(args)
+        except (OSError, ValueError) as exc:
+            parser.exit(1, f"polymarket-news: {exc}\n")
     if args.command == "a" and args.a_command == "run-set":
         if args.all == bool(args.benchmark_task_sets):
             parser.error("a run-set requires BENCHMARK=TASK_ID,... or --all")
+    if args.command in {"held-out", "export-candidate"}:
+        try:
+            if args.command == "held-out":
+                from .held_out_roster import run_held_out_roster
+
+                _render(dict(run_held_out_roster(args.run_root)), compact=args.json)
+            else:
+                from .nomination import export_run_candidate
+
+                path = export_run_candidate(args.run_root, args.checkpoint, args.output)
+                _render({"path": str(path)}, compact=True)
+            return 0
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            _render(
+                {
+                    "status": "ERROR",
+                    "error": {"kind": "evaluation_error", "summary": str(exc)},
+                },
+                compact=True,
+            )
+            return 2
     if args.command == "launch":
         from rsi_arena.common import SnapshotAcquisitionError
         from rsi_arena.experiment import load_experiment_toml
@@ -154,7 +204,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     workspace_root=args.workspace_root,
                 )
             return int(completed.returncode)
-        except (OSError, ValueError, SnapshotAcquisitionError) as exc:
+        except (OSError, ValueError, RuntimeError, SnapshotAcquisitionError) as exc:
             _render(
                 {
                     "status": "ERROR",
@@ -168,15 +218,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         from rsi_arena.experiment import load_experiment_toml
 
         try:
+            if args.baseline_command == "stop":
+                from .open_learning_runner import stop_open_learning
+
+                _render(dict(stop_open_learning(args.run_root)), compact=True)
+                return 0
             if args.baseline_command == "launch":
-                launch_baseline(
+                result = launch_baseline(
                     args.baseline,
                     load_experiment_toml(args.experiment_toml),
                     run_root=args.run_root,
                     workspace_root=args.workspace_root,
                 )
             else:
-                resume_baseline(args.baseline, run_root=args.run_root)
+                result = resume_baseline(args.baseline, run_root=args.run_root)
+            if getattr(result, "stop_reason", None) == "judge_process_failed":
+                _render(
+                    {
+                        "status": "ERROR",
+                        "error": {
+                            "kind": "judge_process_failed",
+                            "summary": "Judge retries exhausted. Inspect trajectory/raw before resuming.",
+                        },
+                    },
+                    compact=True,
+                )
+                return 1
             return 0
         except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
             _render(

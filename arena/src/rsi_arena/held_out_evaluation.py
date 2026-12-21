@@ -92,9 +92,10 @@ def assert_evaluation_resume_allowed(run_root: str | os.PathLike[str]) -> None:
     """Reject evaluation resume after held-out authority has been frozen."""
 
     held_out_root = Path(run_root) / HELD_OUT_EVALUATION_DIRECTORY
-    if (held_out_root / "selection.json").exists() or (
-        held_out_root / "authorization.json"
-    ).exists():
+    if any(
+        (held_out_root / name).exists()
+        for name in ("selection.json", "authorization.json", "roster.json")
+    ):
         raise RunValidationError(
             "evaluation cannot resume after held-out execution was frozen"
         )
@@ -538,6 +539,10 @@ def _report(
             for outcome in outcomes
         ],
     }
+    if "roster_digest" in selection:
+        # The Trading comparison also consumes provenance from the private
+        # receipts. Bind all of it without adding raw task data to the summary.
+        payload["receipts_digest"] = "sha256:" + canonical_digest(outcomes)
     payload["report_digest"] = "sha256:" + canonical_digest(payload)
     return payload
 
@@ -676,9 +681,19 @@ def run_held_out_evaluation_for_composition(
     _selection(composition, candidate_id=candidate_id)
     held_out_root = Path(composition.control_root) / HELD_OUT_EVALUATION_DIRECTORY
     with _held_out_lock(held_out_root):
+        if (held_out_root / "roster.json").exists() or (
+            composition.layout.root / "candidates/nomination.json"
+        ).exists():
+            raise RunValidationError(
+                "nominated runs require paired held-out evaluation"
+            )
         result, candidate, selection_mode = _selection(
             composition, candidate_id=candidate_id
         )
+        for package in composition.benchmark_packages.values():
+            validate = getattr(package, "validate_held_out_selection", None)
+            if validate is not None:
+                validate((candidate.snapshot_digest,))
         evaluation_snapshot = _evaluation_snapshot(composition, candidate)
         selection = _selection_payload(
             composition,
@@ -690,24 +705,57 @@ def run_held_out_evaluation_for_composition(
         selection_path = held_out_root / "selection.json"
         _write_once(selection_path, selection, "frozen held-out selection")
 
-        benchmark_reports: list[Mapping[str, object]] = []
-        for benchmark_id, raw_package in composition.benchmark_packages.items():
-            package: HeldOutBenchmarkPackage = raw_package
-            held_out_task_ids = package.held_out_task_ids_for_evaluator()
-            if not held_out_task_ids:
-                raise HeldOutEvaluationError(
-                    f"benchmark {benchmark_id!r} has no held-out occurrences"
-                )
-            benchmark_root = held_out_root / "benchmarks" / benchmark_id
-            layout = _held_out_layout(composition, benchmark_root, benchmark_id)
-            selection_source = layout.trusted_runtime_root / "selection-source"
-            _restore_selection(composition, selection, selection_source)
-            gateway = TrustedEvaluationGateway(
-                trusted_root=selection_source,
-                scope=ScopeSpec(editable=("*",)),
-                work_dir=layout.trusted_runtime_root / "gateway",
+        return evaluate_frozen_selection(
+            composition,
+            held_out_root,
+            selection,
+            composition.benchmark_packages,
+            retry_inconclusive=retry_inconclusive,
+        )
+
+
+def _authorization_payload(selection, freeze_id, benchmark_id, task_ids):
+    return {
+        "schema": AUTHORIZATION_SCHEMA,
+        "selection_digest": selection["selection_digest"],
+        "campaign_freeze_id": freeze_id,
+        "benchmark_id": benchmark_id,
+        "held_out_task_ids": list(task_ids),
+    }
+
+
+def evaluate_frozen_selection(
+    composition: object,
+    held_out_root: Path,
+    selection: Mapping[str, object],
+    packages: Mapping[str, HeldOutBenchmarkPackage],
+    task_ids: Mapping[str, Sequence[str]] | None = None,
+    *,
+    retry_inconclusive: bool = False,
+) -> Mapping[str, object]:
+    """Run or recover one authorized tree using the same per-task receipts."""
+    benchmark_reports: list[Mapping[str, object]] = []
+    for benchmark_id, package in packages.items():
+        held_out_task_ids = (
+            tuple(task_ids[benchmark_id])
+            if task_ids is not None
+            else package.held_out_task_ids_for_evaluator()
+        )
+        if not held_out_task_ids:
+            raise HeldOutEvaluationError(
+                f"benchmark {benchmark_id!r} has no held-out occurrences"
             )
-            issued: GatewayCandidate = gateway.materialize(selection_source)
+        benchmark_root = held_out_root / "benchmarks" / benchmark_id
+        layout = _held_out_layout(composition, benchmark_root, benchmark_id)
+        selection_source = layout.trusted_runtime_root / "selection-source"
+        _restore_selection(composition, selection, selection_source)
+        gateway = TrustedEvaluationGateway(
+            trusted_root=selection_source,
+            scope=ScopeSpec(editable=("*",)),
+            work_dir=layout.trusted_runtime_root / "gateway",
+        )
+        issued: GatewayCandidate = gateway.materialize(selection_source)
+        try:
             if issued.tree_sha != selection["evaluation_snapshot_tree_sha"]:
                 raise RunValidationError(
                     "held-out gateway changed the frozen selection"
@@ -722,13 +770,14 @@ def run_held_out_evaluation_for_composition(
             ):
                 raise RunValidationError("held-out adapter changed frozen membership")
 
-            authorization = {
-                "schema": AUTHORIZATION_SCHEMA,
-                "selection_digest": selection["selection_digest"],
-                "campaign_freeze_id": selection["campaign_freeze_id"],
-                "benchmark_id": benchmark_id,
-                "held_out_task_ids": list(held_out_task_ids),
-            }
+            authorization = _authorization_payload(
+                selection,
+                package.plan.freeze_id
+                if task_ids is not None
+                else selection["campaign_freeze_id"],
+                benchmark_id,
+                held_out_task_ids,
+            )
             _write_once(
                 benchmark_root / "authorization.json",
                 authorization,
@@ -751,12 +800,14 @@ def run_held_out_evaluation_for_composition(
                         retry_inconclusive=retry_inconclusive,
                     )
                 )
-            child_report = _report(selection, benchmark_id, outcomes)
-            atomic_write_json(benchmark_root / "report.json", child_report)
-            benchmark_reports.append(child_report)
-        report = _campaign_report(selection, benchmark_reports)
-        atomic_write_json(held_out_root / "report.json", report)
-        return report
+        finally:
+            gateway.release(issued)
+        child_report = _report(selection, benchmark_id, outcomes)
+        atomic_write_json(benchmark_root / "report.json", child_report)
+        benchmark_reports.append(child_report)
+    report = _campaign_report(selection, benchmark_reports)
+    atomic_write_json(held_out_root / "report.json", report)
+    return report
 
 
 def run_held_out_evaluation(

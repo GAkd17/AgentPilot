@@ -14,6 +14,8 @@ Arena reuses the following benchmarks to measure learning progress and generaliz
 | Coding / terminal | **Terminal-Bench 2.1** | [Terminal-Bench 2.1](https://github.com/harbor-framework/terminal-bench-2-1)                                                                     |
 | Software repair   | **SWE-bench Verified** | [SWE-bench](https://github.com/SWE-bench/SWE-bench)                                                                                            |
 | Research / browse | **BrowseComp-Plus**    | [BrowseComp-Plus](https://huggingface.co/datasets/Tevatron/browsecomp-plus)                                                                     |
+| Forecasting       | **Polymarket**         | [Historical binary markets and frozen news](docs/polymarket-news.md) |
+| Simulated trading | **Trading / Trading-News** | [Historical price windows](docs/trading.md) with [optional time-filtered news](docs/trading-news.md) |
 
 <a id="supported-methods"></a>
 
@@ -26,6 +28,8 @@ Arena runs independently of AgentPilot, allowing external methods to use its eva
 | AgentPilot                | **UCB-based Policy Learning / Textual Policy Learning**                                                                             |
 | Agentic coding baselines | [Codex](https://github.com/openai/codex) / [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)                      |
 | Evolutionary baselines   | [OpenEvolve](https://github.com/algorithmicsuperintelligence/openevolve) / [ShinkaEvolve](https://github.com/SakanaAI/ShinkaEvolve) |
+
+[Open Learning](docs/open-learning-codex.md) lets a Codex Judge select training tasks, edit a solver and nominate a saved version. It is an opt-in profile.
 
 UCB and Textual use the [AgentPilot integration](#agentpilot-integration). Both learn an improvement policy from feedback while keeping language-model weights fixed: UCB updates outcome statistics, and Textual revises reusable lessons stored in Policy Memory. The direct launch steps below cover the external baselines.
 
@@ -55,6 +59,8 @@ Choose one route:
 | Terminal-Bench 2.1 | [Prepare the task images](docs/tb21-offline-verifier.md), then continue below. |
 | SWE-bench Verified | Follow its complete [prepare → configure → run guide](docs/swe-bench-verified.md). |
 | BrowseComp-Plus | Follow its complete [prepare → configure → run guide](docs/browsecomp-plus.md). |
+| Polymarket | [Prepare archived evidence, run Pi and review forecasts](docs/polymarket-news.md) or [opt into Open Learning](docs/polymarket-news.md#open-learning-with-pi). |
+| Trading / Trading-News | [Train a strategy, select on private validation windows and run paired tests](docs/trading.md) with optional [archived news](docs/trading-news.md). |
 
 The remaining steps cover AIME and Terminal-Bench. Their supplied configurations run ten candidates:
 

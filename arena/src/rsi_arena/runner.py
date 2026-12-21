@@ -12,6 +12,7 @@ from rsi_arena.client import ArenaClient
 
 if TYPE_CHECKING:
     from rsi_arena.manifests import SampleSlot
+    from rsi_arena.open_learning_runner import OpenLearningRunner
 
 from .development import NativeDevelopmentOperations
 from .dto import DevelopmentResult
@@ -49,6 +50,7 @@ class ArenaSession:
     usage_sink: object
     trajectory_sink: object
     event_sink: object
+    learning_runner: OpenLearningRunner | None = None
 
     def __post_init__(self) -> None:
         layout = self.service.layout

@@ -10,6 +10,7 @@ from rsi_arena.baselines.agentic.hooks import install_codex_home
 from rsi_arena.baselines.agentic.session import (
     RESUME_PROMPT,
     CliMethodSessionConfig,
+    MethodIntervalResult,
     _CliMethodSession,
 )
 from rsi_arena.baselines.agentic.usage import (
@@ -18,6 +19,7 @@ from rsi_arena.baselines.agentic.usage import (
     iter_codex_usage,
 )
 from rsi_arena.common import UsageLedger
+from rsi_arena.open_learning_runner import TASK_COMMANDS
 
 
 class CodexMethodSession(_CliMethodSession):
@@ -31,6 +33,20 @@ class CodexMethodSession(_CliMethodSession):
         ledger: Optional[UsageLedger],
     ) -> None:
         super().__init__(config, ledger=ledger)
+        self._consecutive_failures = 0
+        # Open Learning tracks Judge turns separately from training solver calls.
+        self._usage_role = "coding" if config.open_learning else "solver-agent"
+
+    def interval_failure_reason(self, interval: MethodIntervalResult) -> str | None:
+        if not self.config.open_learning:
+            return None
+        if interval.exit_code == 0:
+            self._consecutive_failures = 0
+            return None
+        self._consecutive_failures += 1
+        if self._consecutive_failures > self.config.max_resumes:
+            return "judge_process_failed"
+        return None
 
     def install_home(
         self,
@@ -51,7 +67,7 @@ class CodexMethodSession(_CliMethodSession):
             provider_env_key=config.provider_env_key,
             reasoning_effort=config.reasoning_effort,
             secret_env_names=tuple(sorted(secrets)),
-            install_stop_hook=True,
+            install_stop_hook=not config.open_learning,
         )
 
     def copy_auth_sidecars(self, source: Path, cli_home: Path) -> None:
@@ -64,10 +80,16 @@ class CodexMethodSession(_CliMethodSession):
     ) -> tuple[list[str], bool]:
         if continuation is None:
             continuation = self._resume_existing_session or self._interval_index > 0
+            if continuation and self.config.open_learning:
+                # Startup failures can leave raw segments without a Codex thread.
+                sessions = self.config.run_dir / "cli-home" / "sessions"
+                continuation = any(sessions.rglob("rollout-*.jsonl"))
         prompt = RESUME_PROMPT if continuation else initial_prompt
         command = [self.config.cli_path, "exec"]
         if continuation:
             command.extend(("resume", "--last"))
+            if self.config.open_learning:
+                prompt = f"{prompt}\n\n{TASK_COMMANDS}"
         command.extend(("--json", "--dangerously-bypass-approvals-and-sandbox"))
         prompt_index = len(command)
         command.append(prompt)
@@ -108,7 +130,7 @@ class CodexMethodSession(_CliMethodSession):
             if self.ledger is None:
                 raise RuntimeError("Codex usage requires a bound usage ledger")
             self.ledger.record(
-                "solver-agent",
+                self._usage_role,
                 model=self.config.model or self.config.default_model,
                 provider=self.config.provider,
                 call_id=f"codex:{raw_output_path.stem}:model-call:{ordinal}",
@@ -194,7 +216,7 @@ class CodexMethodSession(_CliMethodSession):
         if self.ledger is None:
             raise RuntimeError("Codex usage requires a bound usage ledger")
         self.ledger.record(
-            "solver-agent",
+            self._usage_role,
             model=self.config.model or self.config.default_model,
             provider=self.config.provider,
             call_id=str(audit["session_id"]),

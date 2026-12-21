@@ -257,7 +257,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 compact=args.json,
             )
             return 2
-    return _public_main(arguments)
+    return _public_main(arguments, client_only=True)
 
 
 if __name__ == "__main__":  # pragma: no cover

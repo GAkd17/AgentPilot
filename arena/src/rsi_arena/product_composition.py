@@ -55,6 +55,16 @@ BENCHMARK_REGISTRY: Mapping[str, BenchmarkRegistration] = MappingProxyType(
             "freeze_swe_benchmark",
             "resume_swe_benchmark",
         ),
+        "polymarket": BenchmarkRegistration(
+            "rsi_arena.benchmarks.polymarket.production",
+            "FrozenPolymarket",
+            "resume_polymarket",
+        ),
+        "trading": BenchmarkRegistration(
+            "rsi_arena.benchmarks.trading.production",
+            "FrozenTrading",
+            "resume_trading",
+        ),
         "browsecomp_plus": BenchmarkRegistration(
             "rsi_arena.benchmarks.browsecomp_plus.production",
             "freeze_product_browsecomp_plus_benchmark",

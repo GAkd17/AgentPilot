@@ -69,6 +69,7 @@ class CliMethodSessionConfig:
     run_kind: str
     session_id: Optional[str]
     resume_segment_ordinal: Optional[int]
+    open_learning: bool = False
 
 
 @dataclass(frozen=True)
@@ -78,6 +79,16 @@ class MethodIntervalControl:
     wall_deadline: float
     attempt_cap_exhausted: Callable[[], bool]
     completion_grace_s: float = ARENA_RESPONSE_COMPLETION_GRACE_S
+    learning_reason: Callable[[], str | None] | None = None
+
+    def completion_grace(self) -> float | None:
+        """Allow a final turn after finish, but close promptly on operator stop."""
+        if self.learning_reason is None:
+            return self.completion_grace_s if self.attempt_cap_exhausted() else None
+        reason = self.learning_reason()
+        if reason == "user_stop":
+            return 0.0
+        return self.completion_grace_s if reason else None
 
 
 @dataclass(frozen=True)
@@ -369,11 +380,12 @@ class _CliMethodSession(MethodSessionAdapter):
                 )
                 self._active_process = process
                 while process.poll() is None:
-                    if control.attempt_cap_exhausted():
+                    grace = control.completion_grace()
+                    if grace is not None:
                         _await_completion(
                             process,
                             wall_deadline=control.wall_deadline,
-                            completion_grace_s=control.completion_grace_s,
+                            completion_grace_s=grace,
                         )
                         break
                     remaining = control.wall_deadline - time.monotonic()

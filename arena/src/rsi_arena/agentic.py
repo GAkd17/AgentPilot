@@ -29,7 +29,7 @@ sys.path.insert(0, str(ROOT / __LIBRARY__))
 os.environ[__SOCKET_ENV__] = __SOCKET_PATH__
 os.environ[__STATE_ENV__] = __STATE_PATH__
 
-from rsi_arena.agentic_cli import main
+from rsi_arena.__CLIENT_MODULE__ import main
 
 raise SystemExit(main())
 """
@@ -140,6 +140,7 @@ class ArenaAgenticRunner:
         ipc_dir: Path,
         *,
         guest_ipc_dir: Path | str | None = None,
+        open_learning: bool = False,
     ) -> Path:
         if self._installed_command is not None:
             raise RuntimeError("Arena agentic runner is already installed")
@@ -156,15 +157,13 @@ class ArenaAgenticRunner:
         _ensure_private_directory(host_ipc)
         host_state = host_ipc / "client-state"
         _ensure_private_directory(host_state)
-        a_lock = host_state / _A_OPERATION_LOCK
-        public_development_root = (
-            self.service.public_workspace / ".rsi-arena" / "development"
-        )
-        a_lock.write_text(
-            f"{public_development_root}\n\n",
-            encoding="utf-8",
-        )
-        a_lock.chmod(0o600)
+        if not open_learning:
+            a_lock = host_state / _A_OPERATION_LOCK
+            public_development_root = (
+                self.service.public_workspace / ".rsi-arena" / "development"
+            )
+            a_lock.write_text(f"{public_development_root}\n\n", encoding="utf-8")
+            a_lock.chmod(0o600)
         guest_requested = Path(guest_ipc_dir or host_ipc)
         sandboxed = guest_requested != ipc_dir
         guest_ipc = guest_requested if sandboxed else host_ipc
@@ -178,10 +177,13 @@ class ArenaAgenticRunner:
 
         library = bin_dir / _LIBRARY
         library.mkdir(mode=0o700)
-        _copy_client_library(library)
+        _copy_client_library(library, open_learning=open_learning)
         command = bin_dir / _COMMAND
         command.write_text(
             _LAUNCHER.replace("__LIBRARY__", repr(_LIBRARY))
+            .replace(
+                "__CLIENT_MODULE__", "learning_cli" if open_learning else "agentic_cli"
+            )
             .replace("__SOCKET_ENV__", repr(ARENA_SOCKET_ENV))
             .replace("__SOCKET_PATH__", repr(str(guest_ipc / "arena.sock")))
             .replace("__STATE_ENV__", repr(ARENA_CLIENT_STATE_ENV))
@@ -205,20 +207,18 @@ class ArenaAgenticRunner:
         self._server.stop_admission()
 
 
-def _copy_client_library(destination: Path) -> None:
+def _copy_client_library(destination: Path, *, open_learning: bool) -> None:
     arena_package = Path(__file__).resolve().parent
-    files = {
-        "rsi_arena/__init__.py": arena_package / "__init__.py",
-        "rsi_arena/dto.py": arena_package / "dto.py",
-        "rsi_arena/transport.py": arena_package / "transport.py",
-        "rsi_arena/agentic_cli.py": arena_package / "agentic_cli.py",
-        "rsi_arena/baseline_registry.py": arena_package / "baseline_registry.py",
-        "rsi_arena/client.py": arena_package / "client.py",
-        "rsi_arena/cli.py": arena_package / "cli.py",
-    }
-    for relative, source in files.items():
-        target = destination / relative
-        target.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    package = destination / "rsi_arena"
+    package.mkdir(mode=0o700)
+    files = ["__init__.py", "dto.py", "transport.py", "client.py"]
+    if open_learning:
+        files.append("learning_cli.py")
+    else:
+        files.extend(("agentic_cli.py", "baseline_registry.py", "cli.py"))
+    for filename in files:
+        source = arena_package / filename
+        target = package / filename
         info = source.lstat()
         if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
             raise RuntimeError("Arena client source is not a regular file")
