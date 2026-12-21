@@ -117,16 +117,25 @@ agentpilot project prepare \
 * Supply `--program solution.py` or `--adapter adapter.py` to reuse existing inputs.
   The new workspace contains a private Git copy. The files you supply stay unchanged.
 * `--generate-missing` authorizes sending the goal and, for a missing adapter, any
-  supplied program to OpenRouter. A missing program is generated from the goal and
-  public contract. Before a generated adapter defines the interface for later
+  supplied program to OpenRouter. A separate request extracts any JSON structure
+  missing from the goal. The adapter author sees the goal and this optional hint.
+  The host withholds the supplied implementation from that author. Inspect
+  `evaluation/shape.json` for assumptions that slipped into the hint.
+  A missing program is generated from the goal and public contract.
+  Before a generated adapter defines the interface for later
   calls, an independent request uses only the original goal to identify explicit
   top-level JSON types and quotes the relevant passages. If a type lacks a
   verifiable quote, one more call reads the goal alone to resolve it. Unspecified
   types remain open. This call also produces a Python check of input
   preconditions. The host runs it locally on development and comparison inputs
   and checks the observed input and output types. A violation must cite the
-  original goal. A development conflict prompts a new draft without the faulty
-  example. For bad comparison inputs the host requests replacements for just
+  original goal. Once during public preparation the proposer can challenge
+  a rejection by citing the requirement, correcting the predicate and giving
+  a nearby illegal input. Both predicates must reject the negative control
+  and the replacement must pass the entire public set with the original
+  top-level types. Otherwise a development conflict prompts a new draft.
+  Private examples can never trigger this revision.
+  For bad comparison inputs the host requests replacements for just
   those inputs and keeps valid pairs. A separate request solves two short
   development inputs without the reference answers. String outputs stay literal.
   When a negative control duplicates a positive, the host can use the other
@@ -138,12 +147,13 @@ agentpilot project prepare \
   Unresolved disagreements stop the handoff. Comparison inputs are then generated
   separately and withheld from the initial program and worker. Check the contract
   and coverage yourself. Different calls to one model can share blind spots.
-* Generation from a goal can make up to 22 preparation calls. Adapter, control,
+* Generation from a goal can make up to 23 preparation calls. Adapter, control,
   comparison, program and up to two independent reference generators each allow
   three attempts. All adapter drafts share the interface review and optional
-  type clarification. Development
-  review allows two calls. Supplied files skip their generation
-  steps. The runner has its own calls and receipts.
+  type clarification. Allow one input check revision and two development
+  review calls. Supplied files skip their generation steps. Supplying only
+  a program adds one call to extract the interface hint. The runner has its
+  own calls and receipts.
 * Omit `--execute --rounds 1` to stop at the smoke-tested handoff. When authorized,
   the host can continue directly with `agentpilot run` on the generated
   `runtime.toml`. Execution sends source and development evidence to the selected
@@ -224,6 +234,7 @@ and validates the results before changing a suite or a program.
 | Decision | Structured request | Host responsibility |
 | --- | --- | --- |
 | Find a counterexample | `trials`, optional `compare` | Resolve the named edit, isolate execution and compare observed outputs. |
+| Challenge a shared answer | Optional `invariant` source | Run a separate check on public input and result pairs and return the reported violations. |
 | Test a new behavior or plausible shortcut | `add_tasks` with public probes | Verify targets, check which behavior the probes expose and create independent pairs. |
 | Investigate a grading defect | `repair_evaluator` with input IDs or corrections | Recompute targets and verify any proposed reference replacement. |
 | Assess the current targets | `trust` with optional disputed IDs | Protect the incumbent and check sensitivity to disputed pairs. |
@@ -234,9 +245,17 @@ development inputs and public progress. It predicts results before seeing the
 answers. For example, two different inputs may have the same required output.
 The host runs the program and grader separately and flags disagreements with
 predicted equalities. These are hypotheses. A prediction can itself be wrong.
-If a prediction conflicts with the grader, a separate call can simulate the
-specification from the goal and unlabeled inputs without seeing either solution,
-their answers or the generated interface description.
+
+The proposer can also supply a short `violation(pair)` function or leave
+`invariant` empty. The function receives one `[input, output]` pair at a time
+from development or the initial public trials. It can check a necessary
+property, such as whether a reported allocation conserves the available total.
+Equal pairs share a result. A failure can trigger a blind simulation of the
+trials even when the prediction, program and evaluator all agree. The simulation
+uses the original goal and unlabeled examples. A failed control allows another
+draft within the same three attempts without revealing the control.
+An invariant supplies evidence only. The proposer may dispute it, and the
+host still requires the usual checks for any change to the evaluator.
 
 When the last batch measured alternative programs, the experiment can also
 request `compare` with one local candidate name, or return `none`. The host
@@ -371,15 +390,23 @@ ordinary ranking throughout.
    ordinary usage and one for challenging interactions. Neither sees programs,
    scores or previous tests. Pilot each on 16 seeds. When both programs
    behave identically on a pilot, the host can share the unlabeled public
-   inputs where they differ with a supplemental sampler request. This call
-   sees neither output and can decline. Keep both original samplers.
+   inputs where they differ with a supplemental sampler request. If the
+   development results tie on every input, the host also checks up to 64
+   previously exposed public inputs and can share up to six differences.
+   It filters out controls and comparison cases first. This call sees neither
+   output and can decline. Keep both original samplers.
    Freeze all drafts before drawing 256 private seeds per sampler. Failed
    draws and inputs that violate a cited requirement consume their budget.
    Exclude repeats from pilots, either split, controls, recorded public
    experiments or another workload. A broken input checker blocks publication.
-3. Derive a separate executable reference from the goal, contract and
-   unlabeled development inputs. Check controls, then measure both references
-   and programs in forward and reverse order. No model sees the terminal
+3. Derive a separate executable reference from the original goal, top-level
+   types and unlabeled development inputs. Check controls and verify that the
+   reference can run and return the right type on excluded pilots. A repair
+   attempt can use the public interface description for formatting. Preflight
+   never chooses a reference for matching the grader on pilot answers.
+   Measure both references and programs in forward and reverse order in
+   blocks of up to 128 inputs per container. One failed block invalidates
+   the comparison. No model sees the terminal
    examples or the results. Each workload must supply a gain that both
    references support. A regression under either reference, a candidate
    exception, an unstable execution or an unusable workload keeps the original.
@@ -415,7 +442,9 @@ admissions and the selected digest, `best.py` for the selected source,
 `review-*/` for receipts and `v*/project/` for each version's evaluation and
 runtime records. With the combined command these are under `evolution/`.
 When present, `review-*/observations.json` records predictions, actual outputs,
-suspected contradictions, simulations and follow-up evidence. A requested
+suspected contradictions, invariant `violations`, simulations and follow-up
+evidence. An unusable optional check leaves an `invariant-error.json` record.
+A requested
 comparison records `compared` and the alternative's available outputs. The
 decision records `compared_program` and the number of search examples passed
 to review in `search_differences`. Inspect `search-trials.json` for all executed

@@ -47,7 +47,18 @@ and trials (a JSON array encoded as a string). Each trial has exactly dimension
 (a short description of what a fresh input must exercise), input (the JSON value)
 and expected (the predicted JSON result). Keep cases tiny. Check that every intermediate state preserves the simplest
 conservation or ordering constraint implied by the goal. Shrink an example if
-the answer is difficult to verify. No code or markdown."""
+the answer is difficult to verify.
+
+In invariant you may supply a short Python 3.12 stdlib function violation(pair).
+It receives [input, output] for ONE public result, with no indication of its
+origin. Return a brief explanation of a concrete violation of the quoted rule,
+or None if inconclusive. Choose a necessary property you can check by a route
+independent of the implementation AND your prediction. Work back from the
+returned value. Can every reported effect be justified? Could a required effect
+have disappeared? Check one observable fact, not a second copy of the whole
+algorithm. Design trials that could disprove the property or the shared answer.
+No imports outside the stdlib, state, I/O, examples or markdown. Use an empty
+string if no useful independent check exists."""
 
 COMPARE = """
 
@@ -155,6 +166,13 @@ sources has a deciding vote. A contradiction means inputs predicted to be equiva
 produced different results. If the relation holds, this proves a defect even if the
 predicted number is wrong. Verify the simpler input first. Identify which system is
 wrong on which input. Do not rely on ambiguous behavior or on invented requirements.
+
+The optional violations are claims from your executable invariant. Even a
+unanimous answer can be impossible. Try to disprove the invariant itself using
+the quoted requirement, then trace the affected part of the result independently.
+If the shared answer fails, seek a repair on the smallest decisive example, even
+when the current program passes everything. A faulty diagnostic, a mistaken
+prediction or a missing test alone is no reason to distrust existing labels.
 
 When present, the independent finding and follow-up trials test competing
 explanations. Start with the smallest decisive input. Check the actual field or
@@ -388,7 +406,7 @@ def investigate(
                 )
             ),
         }
-    fields = ("hypothesis", "requirement", "trials")
+    fields = ("hypothesis", "requirement", "trials", "invariant")
     nomination = {}
     try:
         draft, _ = ask(
@@ -435,7 +453,9 @@ def investigate(
                 "trials": {},
             }
         trials = run_trials(project, source, draft["trials"], alternative=alternative)
-        if not trials:
+        if not trials and (
+            not draft["invariant"].strip() or json.loads(draft["trials"]) != []
+        ):
             return nomination
     except DispatchError:
         raise
@@ -444,13 +464,49 @@ def investigate(
         save(folder / "experiment-error.json", {"type": type(exc).__name__})
         return nomination
     clause = draft["requirement"].strip()
-    return {
+    experiment = {
         **nomination,
         "hypothesis": draft["hypothesis"],
         "requirement": clause if clause in project.suite.goal else "",
         "trials": trials,
         "contradictions": contradictions(trials),
     }
+    if draft["invariant"].strip():
+        try:
+            experiment["violations"] = check_invariant(
+                project.snapshot["image"], draft["invariant"], development, trials
+            )
+        except (ValueError, TypeError, SyntaxError) as exc:
+            # Losing an optional diagnostic does not invalidate the actual trials.
+            save(folder / "invariant-error.json", {"type": type(exc).__name__})
+    return experiment
+
+
+def check_invariant(image, source, development, trials):
+    """Test public answers without giving the check a role, a label or a vote."""
+    pairs = {}
+    for key, row in development.items():
+        pairs[key, "grader"] = [row["input"], row["expected"]]
+        if "answer" in row:
+            pairs[key, "program"] = [row["input"], row["answer"]]
+    for key, row in trials.items():
+        for role in ("program", "grader", "alternative"):
+            if "answer" in row.get(role, {}):
+                pairs[key, role] = [row["prediction"]["input"], row[role]["answer"]]
+    # Equal observations get the same diagnostic, including coincident errors.
+    unique = {canonical_json(pair): pair for pair in pairs.values()}
+    results = answers(image, source_text(source), "violation", list(unique.values()))
+    issues = {}
+    for key, row in zip(unique, results, strict=True):
+        if "error" in row or not isinstance(row["answer"], (str, type(None))):
+            raise ValueError("invalid diagnostic")
+        if row["answer"]:
+            issues[key] = row["answer"][:300]
+    violations = {}
+    for (key, role), pair in pairs.items():
+        if reason := issues.get(canonical_json(pair)):
+            violations.setdefault(key, {})[role] = reason
+    return violations
 
 
 def run_trials(project, source, encoded, offset=0, alternative=None):

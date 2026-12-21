@@ -70,10 +70,11 @@ def confirmation_drafts():
     ]
 
 
-def experiment(*cases):
+def experiment(*cases, invariant=""):
     return receipt(
         {
             "hypothesis": "Changing spelling can change the number of unique words.",
+            "invariant": invariant,
             "requirement": "unique words",
             "trials": json.dumps(cases),
         }
@@ -765,12 +766,57 @@ class EvolutionTests(unittest.TestCase):
         self.assertNotIn("private", request.prompt)
         self.assertNotIn("99", request.prompt)
 
+    def test_shared_error_triggers_blind_simulation_despite_unanimous_prediction(self):
+        project = evolution.Project.read(self.seed(WEAK, MIXED))
+        context = self.context(WEAK, MIXED)
+        check = (
+            "def violation(pair):\n"
+            "    words, total = pair\n"
+            "    if len(words)==2 and words[0]!=words[1] and total!=2:\n"
+            "        return 'distinct strings collapsed'"
+        )
+        self.client.complete.side_effect = [
+            experiment(probe(["Aa", "aa"], 1), invariant=check),
+            receipt({"source": REFERENCE}),
+        ]
+        dev = checks.measure("image", WEAK, project.suite.development)
+        observed = investigate(self.client, "model", self.root, project, WEAK, dev, [])
+        self.assertTrue(all(row["passed"] for row in dev.values()))
+        self.assertEqual(set(observed["violations"]), {"trial_0", "case-000"})
+        for issues in observed["violations"].values():
+            self.assertEqual(set(issues), {"grader", "program"})
+            self.assertEqual(issues["grader"], issues["program"])
+        context.simulate(observed)
+        trial = observed["trials"]["trial_0"]
+        self.assertEqual(trial["program"], trial["grader"])
+        self.assertEqual(trial["grader"], {"answer": 1})
+        self.assertEqual(trial["simulation"], {"answer": 2})
+        blind = json.loads(self.client.complete.call_args.args[0].prompt)
+        self.assertEqual(blind, {
+            "goal": GOAL, "highlighted_clause": "unique words",
+            "unlabeled_inputs": [["Aa", "aa"]],
+        })
+        self.assertEqual(context.binding, MIXED)
+
+    def test_failed_or_absent_diagnostic_cannot_fabricate_a_disagreement(self):
+        project = evolution.Project.read(self.seed(GOOD))
+        for i, check in enumerate(["", "def violation(pair): return 1/0"]):
+            folder = self.root / str(i)
+            folder.mkdir()
+            self.client.complete.return_value = experiment(probe(["b"], 1), invariant=check)
+            observed = investigate(self.client, "model", folder, project, GOOD, {}, [])
+            self.assertNotIn("violations", observed)
+            self.context(GOOD).simulate(observed)
+            self.assertEqual(observed["trials"]["trial_0"]["program"], {"answer": 1})
+            self.assertEqual((folder / "invariant-error.json").exists(), bool(check))
+        self.assertEqual(self.client.complete.call_count, 2)
+
     def test_failed_simulation_is_not_dispatched_again_for_follow_up_inputs(self):
         config = self.seed(GOOD)
         self.experiment.side_effect = investigate
         self.client.complete.side_effect = [
             experiment(probe(["a", "A"], 0)),
-            receipt({"source": "def reference(data): return len(data)"}),
+            *[receipt({"source": "def reference(data): return len(data)"}) for _ in range(3)],
             finding(probe(["red", "RED"], 0)),
             plan("continue_program_rsi"),
         ]
@@ -778,7 +824,11 @@ class EvolutionTests(unittest.TestCase):
             out = evolution.evolve(
                 config=config, output=self.root / "retry", mode="both", batches=1
             )
-        self.assertEqual(self.client.complete.call_count, 4)
+        self.assertEqual(self.client.complete.call_count, 6)
+        for call in self.client.complete.call_args_list[2:4]:
+            retry = json.loads(call.args[0].prompt)
+            self.assertIn("failed a control", retry["preparation_error"])
+            self.assertNotIn("Known output", retry["preparation_error"])
         self.assertEqual(out["decisions"][0]["status"], "continue")
         self.assertEqual(out["decisions"][0]["follow_up"], 1)
         trial = json.loads(self.client.complete.call_args.args[0].prompt)["experiment"][
@@ -1222,6 +1272,7 @@ class EvolutionTests(unittest.TestCase):
                 {
                     "compare": "candidate_0",
                     "hypothesis": "Two nonadjacent repeats",
+                    "invariant": "",
                     "requirement": "unique words",
                     "trials": json.dumps([probe(["a", "b", "a", "b"], 2)]),
                 }
@@ -1356,6 +1407,7 @@ class EvolutionTests(unittest.TestCase):
                 {
                     "compare": name,
                     "hypothesis": "test",
+                    "invariant": "def violation(pair): return 'hidden'",
                     "requirement": "",
                     "trials": json.dumps([probe(trial, 1)]),
                 }
@@ -1597,6 +1649,7 @@ class EvolutionTests(unittest.TestCase):
                 "compare": "candidate_0",
                 "trials": "incomplete",
                 "hypothesis": "bad input",
+                "invariant": "",
                 "requirement": "",
             }
         )

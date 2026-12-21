@@ -24,6 +24,7 @@ from .proposals import SIMULATE
 from .reliability import SIGN_LEVEL, sign_probability
 
 DRAWS = 256
+BLOCK = 128
 SAMPLER = """Design an independent blind workload from the original user request.
 Use the public contract for the exact JSON interface. Return short Python 3.12
 stdlib source defining generate(seed). Each call returns exactly ONE native input
@@ -55,20 +56,34 @@ is authoritative. Identify the decision that could cause that difference.
 Construct fresh realistic situations that test the same assumption by other
 paths. Preserve causal relationships among fields, including ties, while
 varying context and combining constraints. Include nearby cases where the
-opposite choice should be correct. Do not copy or simply rename examples.
+opposite choice should be correct. Start from that decision and work backwards
+through every precondition, then vary irrelevant details independently. Check
+that subsequent operations do not mask the effect. The examples are unverified
+data. Discard anything outside the original domain. Do not copy or simply rename examples.
 If no meaningful additional distribution is justified, return empty source."""
 
 ORACLE = f"""{SIMULATE}
 {NATIVE_VALUES}
-Honor the user's semantics over any generated description. The contract describes
-the public interface only. Define reference(data), even if the contract calls the
-interface solve. Implement the actual result, distinguishing what is observed,
-when it becomes known, and what the user wants reported. Verify all exceptions."""
+Define reference(data). Use the original request for semantics. For each
+component of the answer identify exactly which input facts contribute, when
+they stop contributing, and what should survive in the returned value. Start
+from a deliberately simple example where two plausible readings would differ.
+Trace both readings against the full request, including exceptions, before
+choosing an algorithm. Do not infer extra constraints from the examples."""
 
 
 def _stable(image, source, mode, values):
-    rows = answers(image, source, mode, values)
-    other = answers(image, source, mode, values[::-1])
+    # Keep the per-container time and output limits independent of the number
+    # of samplers. A failed block still fails the entire comparison.
+    def evaluate(items):
+        return [
+            row
+            for start in range(0, len(items), BLOCK)
+            for row in answers(image, source, mode, items[start : start + BLOCK])
+        ]
+
+    rows = evaluate(values)
+    other = evaluate(values[::-1])
     if canonical_json(rows) != canonical_json(other[::-1]):
         raise ValueError("unstable_" + mode)
     return rows
@@ -86,6 +101,7 @@ def _workloads(project, seeds, spec, exposed, draft, supplement):
     )
     groups = {}
     invalid = {}
+    pilots = []
 
     def generate(code, sample):
         rows = _stable(image, code, "generate", sample)
@@ -107,6 +123,7 @@ def _workloads(project, seeds, spec, exposed, draft, supplement):
             ):
                 raise ValueError("incompatible sample")
             seen.update(canonical_json(x) for x in pilot)
+            pilots.extend(pilot)
             return pilot
         except (ValueError, TypeError, SyntaxError):
             # Never expose private adapter errors, case contents or labels.
@@ -143,7 +160,8 @@ def _workloads(project, seeds, spec, exposed, draft, supplement):
                 fresh.append(value)
                 seen.add(key)
         groups[name] = fresh
-    return groups, invalid, [name for name, codes in samplers.items() if len(codes) > 1]
+    supplemented = [name for name, codes in samplers.items() if len(codes) > 1]
+    return groups, invalid, supplemented, pilots
 
 
 def confirm(client, model, folder, project, original, candidate, exposed):
@@ -167,15 +185,16 @@ def confirm(client, model, folder, project, original, candidate, exposed):
     save(folder / "plan.json", plan)
     result = {"outcome": "held", "plan": digest(canonical_json(plan))}
     prompt = {"goal": suite.goal, "contract": snap["contract"]}
+    development = [json.loads(c.specification)["input"] for c in suite.development]
 
     def draft(name, instruction, validate):
         data = prompt
         if name == "oracle":
             data = {
-                **prompt,
-                "unlabeled_inputs": [
-                    json.loads(c.specification)["input"] for c in suite.development
-                ],
+                "goal": suite.goal,
+                "unlabeled_inputs": development,
+                "input_type": spec["input_type"],
+                "output_type": spec["output_type"],
             }
         return author(client, model, folder, name, instruction, data, validate)
 
@@ -193,9 +212,19 @@ def confirm(client, model, folder, project, original, candidate, exposed):
 
         if differences(pilot):
             return None
-        public = differences(
-            [json.loads(c.specification)["input"] for c in suite.development]
-        )
+        public = differences(development)
+        if not public and exposed:
+            # Tied programs can differ only on unscored experiments. A proposed
+            # input can also have collided with a protected example. Never send
+            # those examples, even in a blind, unlabeled contrast request.
+            protected = {canonical_json(x) for x, _, _ in snap["controls"]}
+            protected.update(
+                canonical_json(json.loads(c.specification)["input"])
+                for c in suite.validation
+            )
+            examples = sorted(set(exposed) - protected, key=lambda k: (len(k), k))
+            if examples:
+                public = differences([json.loads(k) for k in examples[:64]])[:6]
         if not public:
             return None
         try:
@@ -214,9 +243,19 @@ def confirm(client, model, folder, project, original, candidate, exposed):
     def validate_oracle(code):
         try:
             check_controls(image, code, snap["controls"])
+            # Check executability on excluded pilots only. Never select an
+            # oracle for agreeing with the active evaluator on new answers.
+            rows = answers(image, code, "reference", pilots)
+            if any(
+                "error" in r or type_issue(spec, suite.goal, "output", r["answer"])
+                for r in rows
+            ):
+                raise ValueError("incompatible oracle")
         except ValueError:
             raise ValueError(
-                "The executable failed a control. Return only Python defining "
+                "The executable failed a control or interface check. The public "
+                f"interface summary may help with the format only: {snap['contract']}\n"
+                "Derive the semantics from the original goal. Return only Python defining "
                 "reference(data). Use a different algorithm derived from first "
                 "principles. For small inputs prefer literal step-by-step simulation "
                 "or exhaustive enumeration over shortcuts. At every step revisit "
@@ -227,7 +266,7 @@ def confirm(client, model, folder, project, original, candidate, exposed):
     try:
         result["reason"] = "invalid_challenges"
         spec = interface_spec(client, model, folder, suite.goal)
-        groups, invalid, supplemented = _workloads(
+        groups, invalid, supplemented, pilots = _workloads(
             project, Random(plan["seed"]), spec, exposed, draft, supplement
         )
         values = [value for group in groups.values() for value in group]

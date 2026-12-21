@@ -68,6 +68,9 @@ can revise the evaluation between program batches within the selected scope.
 The review budget counts decisions, each of which can use multiple model calls.
 The proposer predicts public trial outcomes and returns structured requests.
 The host runs them and can check conflicting predictions with a blind simulation.
+The optional `invariant` checks a property of public input and output pairs.
+Inspect `violations` even when program and grader agree. A violation can
+trigger a simulation but cannot directly change the score or the grader.
 The proposer sees diffs and public cases gained or lost. It can request one
 measured edit from the last batch by name for the same trials and follow-ups.
 When hand examples do not distinguish the edit, the proposer can generate
@@ -93,7 +96,8 @@ admitted tie nominated through the proposer's comparisons can challenge
 the original when it still leads. Only `best.py` is the delivery.
 Open modes can make paid terminal calls to generate two fresh workloads,
 an optional supplemental sampler for each, an interface check and an
-independent reference. Check `confirmation` in
+independent reference. The reference initially sees the goal, interface types
+and unlabeled development inputs. Check `confirmation` in
 `evolution.json` and the private `confirmation/` receipts. A change needs
 replicated gains, sufficient paired evidence and no observed regression.
 Never feed terminal cases or results into the same optimization, repeat the

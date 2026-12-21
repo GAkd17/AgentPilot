@@ -125,7 +125,14 @@ class Calibration:
                 raise ValueError(
                     "The generated reference cannot run on a development input."
                 )
-
+            try:
+                check_controls(self.image, source, self.controls)
+            except ValueError:
+                raise ValueError(
+                    "The implementation failed a control. Re-derive the result from "
+                    "the original request using a different representation. Verify "
+                    "the final output format and all exceptions."
+                ) from None
             return source
 
         # The generated interface summary may itself prescribe the faulty
@@ -148,7 +155,6 @@ class Calibration:
             },
             validate,
         )
-        check_controls(self.image, source, self.controls)
         return source
 
     def simulate(self, experiment):
@@ -163,6 +169,7 @@ class Calibration:
             or not trials
             or (
                 not self.simulation
+                and not experiment.get("violations")
                 and not any(
                     not matches(t["grader"], t["prediction"]["expected"])
                     or canonical_json(t["program"]) != canonical_json(t["grader"])

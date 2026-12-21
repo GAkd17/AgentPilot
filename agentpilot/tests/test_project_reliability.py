@@ -261,6 +261,50 @@ class ConfirmationTests(unittest.TestCase):
             },
         )
 
+    def test_tied_programs_can_use_public_trials_but_never_hidden_contrasts(self):
+        trial = ["rare", "rare"]
+        result = self.compare(
+            "['u'+str(seed)]",
+            "['v'+str(seed)] * 2",
+            initial="def solve(data): return len(set(data)) if 'one' in data else len(data)",
+            exposed=map(canonical_json, [trial, ["x", "x"], ["b", "a", "b"]]),
+            supplement="def generate(seed): return ['extra'+str(seed)] * 3",
+        )
+        self.assertEqual(result["outcome"], "confirmed")
+        prompts = [json.loads(call.args[0].prompt) for call in self.client.complete.call_args_list]
+        self.assertEqual([p["public_differences"] for p in prompts if "public_differences" in p], [[trial]])
+        self.assertEqual(set(prompts[-1]), {"goal", "unlabeled_inputs", "input_type", "output_type"})
+
+    def test_oracle_can_repair_a_crash_only_on_excluded_pilots(self):
+        broken = "def reference(data): return 1/0 if data and data[0][0]=='p' else len(set(data))"
+        self.client.complete.side_effect = [
+            receipt(COMPATIBLE),
+            receipt({"source": "def generate(seed): return ['pilot' if seed < 16 else str(seed)] * 2"}),
+            receipt({"source": "def generate(seed): return ['v'+str(seed)] * 3"}),
+            receipt({"source": broken}),
+            receipt({"source": REFERENCE}),
+        ]
+        result = confirmation.confirm(
+            self.client, "model", self.root / "preflight", self.project, PROGRAM, GOOD, set()
+        )
+        self.assertEqual(result["outcome"], "confirmed")
+        repair = json.loads(self.client.complete.call_args.args[0].prompt)
+        self.assertIn("interface check", repair["preparation_error"])
+        self.assertNotIn("pilot", str(repair))
+        self.assertNotIn("private", str(repair))
+        self.assertEqual(result["fresh"], 2 * confirmation.DRAWS)
+
+    def test_blocked_execution_checks_every_item_and_rejects_instability(self):
+        values = list(range(2 * confirmation.BLOCK + 1))
+        with patch.object(confirmation, "answers", wraps=checks.answers) as calls:
+            rows = confirmation._stable("image", "def solve(x): return x", "solve", values)
+            self.assertEqual([r["answer"] for r in rows], values)
+            self.assertEqual(calls.call_count, 6)
+            self.assertTrue(all(len(c.args[-1]) <= confirmation.BLOCK for c in calls.call_args_list))
+        bad = "i=0\ndef solve(x):\n    global i\n    i+=1\n    return i"
+        with self.assertRaisesRegex(ValueError, "unstable_solve"):
+            confirmation._stable("image", bad, "solve", values)
+
     def test_pilot_repeats_do_not_count_and_invalid_generations_consume_draws(self):
         result = self.compare(
             "['unchanged'] * 2", "['pilot'] * 2 if seed < 16 else 1 / 0"

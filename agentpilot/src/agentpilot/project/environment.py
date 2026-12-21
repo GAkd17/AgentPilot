@@ -63,10 +63,18 @@ from .sandbox import ExecutionFailure
 WORKER = f"""Implement the selected direction in src/solution.py. Return the complete revised
 Python 3.12 stdlib source in 'source', preserving solve(data) and the public contract.
 {NATIVE_VALUES}
-Use the development observations to fix the general mechanism. The independent expected
-output is the target. Inspect the actual implementation and correct any mistaken diagnosis
-of the selected mechanism using these observations. Do not hard-code cases,
+{{guidance}} Do not hard-code cases,
 change the interface, access system resources or print. No tests, markdown or commentary."""
+
+FIXED_GUIDANCE = """Use the development observations to fix the general mechanism. The independent expected
+output is the target. Inspect the actual implementation and correct any mistaken diagnosis
+of the selected mechanism using these observations."""
+
+OPEN_GUIDANCE = """Use the development observations to locate the general mechanism. Derive the
+required result directly from the original goal. Check the consequences at the
+return statement, including what should be absent or unchanged. The current code
+and generated targets can share a mistaken assumption. Resolve a contradiction
+against the original request. Preserve unrelated correct behavior."""
 
 
 def load_snapshot(config):
@@ -176,7 +184,9 @@ class Runner:
                     self.client,
                     self.model,
                     folder / f"worker-{attempt}.json",
-                    WORKER,
+                    WORKER.format(
+                        guidance=OPEN_GUIDANCE if self.snapshot.get("screen_feedback") else FIXED_GUIDANCE
+                    ),
                     request,
                     ("source",),
                 )

@@ -276,6 +276,7 @@ class ProjectTests(unittest.TestCase):
         args = self.inputs()
         args["adapter"] = None
         self.client.return_value.complete.side_effect = [
+            receipt({"shape": "integer result"}),
             receipt({}, raw_finish_reason="length"),
             receipt({"source": BASE, "contract": CONTRACT, "blocked": "none"}),
             receipt(COMPATIBLE),
@@ -284,6 +285,10 @@ class ProjectTests(unittest.TestCase):
             receipt({"case_0": '["a","a","a"]', "case_1": '["b"]'}),
         ]
         report = prepare(**args, generate_missing=True)
+        prompts = [json.loads(c.args[0].prompt) for c in self.client.return_value.complete.call_args_list]
+        self.assertEqual(prompts[0]["supplied_program"], PROGRAM)
+        self.assertEqual(prompts[1], {"goal": GOAL, "shape": "integer result"})
+        self.assertNotIn(PROGRAM, json.dumps(prompts[1:]))
         self.assertEqual(report["development_passed"], 1)
         self.assertEqual((args["output"] / "program" / ENTRY).read_text(), PROGRAM)
         prepared = Project.read(report["config"])
@@ -298,6 +303,7 @@ class ProjectTests(unittest.TestCase):
         ).replace('["empty", []]', '["empty", {"items": []}]')
         client = self.client.return_value
         client.complete.side_effect = [
+            receipt({"shape": ""}),
             receipt({"source": wrapped, "contract": "Object with items", "blocked": "none"}),
             receipt({
                 **COMPATIBLE, "input_quote": "an array of strings",
@@ -309,7 +315,8 @@ class ProjectTests(unittest.TestCase):
             receipt({"case_0": '["a","a","a"]', "case_1": '["b"]'}),
         ]
         report = prepare(**args, generate_missing=True)
-        prompts = [json.loads(c.args[0].prompt) for c in client.complete.call_args_list]
+        prompts = [json.loads(c.args[0].prompt) for c in client.complete.call_args_list[1:]]
+        self.assertEqual(prompts[0], {"goal": args["goal"]})
         self.assertEqual(prompts[1], {"goal": args["goal"]})
         self.assertIn("observed object", prompts[2]["preparation_error"])
         self.assertNotIn("previous_source", prompts[2])
@@ -411,6 +418,50 @@ class ProjectTests(unittest.TestCase):
         ))
         self.assertIsNone(issues[0])
         self.assertIn("could not evaluate", issues[1])
+
+    def test_public_recheck_needs_a_quote_and_an_executable_negative_control(self):
+        goal = "Count entries in a list. Their sum must be positive. Entries may be negative."
+        spec = dict(
+            COMPATIBLE,
+            input_check="def violation(x): return 'sum must be positive' if min(x)<=0 else None",
+        )
+        revised = "def violation(x): return 'sum must be positive' if sum(x)<=0 else None"
+        fix = {
+            "requirement": "Entries may be negative",
+            "negative": "[-3, 2]",
+            "input_check": revised,
+        }
+        dev = [["cancellation", [-1, 2]], ["positive", [1]]]
+        results = [{"answer": 2}, {"answer": 1}]
+        for i, changes in enumerate([
+            {"requirement": "invented"},
+            {"negative": "42"},
+            {"negative": "[1]"},
+            {"input_check": "def violation(x): return None"},
+            {"input_check": "def violation(x): return 'positive' if sum(x)<=1 else None"},
+            {},
+        ]):
+            with self.subTest(changes=changes):
+                folder = self.root / str(i)
+                folder.mkdir()
+                client = Mock()
+                client.complete.side_effect = [receipt(spec), receipt(fix | changes)]
+                args = (client, "model", folder, goal, dev, results)
+                if changes:
+                    with self.assertRaises(author.InterfaceConflict):
+                        author.review_interface(*args, image="image")
+                else:
+                    accepted = author.review_interface(*args, image="image")
+                    self.assertEqual(accepted["input_check"], revised)
+                    with self.assertRaises(author.InterfaceConflict):
+                        author.review_interface(
+                            client, "model", folder, goal, [["invalid", [-3, 2]]],
+                            [{"answer": 2}], image="image", spec=accepted,
+                        )
+                self.assertEqual(client.complete.call_count, 2)
+                request = json.loads(client.complete.call_args.args[0].prompt)
+                self.assertEqual(set(request), {"input", "goal", "issue", "input_check"})
+                self.assertEqual(request["input"], [-1, 2])
 
     def test_invalid_cached_review_does_not_retry_adapter_generation(self):
         args = self.inputs()
