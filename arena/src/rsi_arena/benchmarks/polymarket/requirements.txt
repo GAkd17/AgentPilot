@@ -1,0 +1,5 @@
+gnews==0.8.5
+googlenewsdecoder==0.2.2
+mediacloud==5.2.0
+wayback==0.5.1
+trafilatura==2.4.0

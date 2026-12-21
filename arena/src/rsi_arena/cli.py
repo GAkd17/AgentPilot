@@ -37,7 +37,7 @@ def _add_run_set_parser(
     _json_option(run_set)
 
 
-def _parser() -> argparse.ArgumentParser:
+def _parser(*, client_only: bool = False) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="rsi-arena")
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -59,6 +59,13 @@ def _parser() -> argparse.ArgumentParser:
     result.add_argument("--occurrence-key", required=True)
     result.add_argument("--wait", action="store_true", required=True)
     _json_option(result)
+
+    # The staged client contains only the transport and public commands.
+    if client_only:
+        return parser
+    from .benchmarks.polymarket.operator import add_commands as add_polymarket_news
+
+    add_polymarket_news(commands)
 
     launch = commands.add_parser("launch", help="launch a generic command experiment")
     source = launch.add_mutually_exclusive_group(required=True)
@@ -126,9 +133,16 @@ def _benchmark_tasks(
     return result
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = _parser()
+def main(argv: Sequence[str] | None = None, *, client_only: bool = False) -> int:
+    parser = _parser(client_only=client_only)
     args = parser.parse_args(argv)
+    if args.command == "polymarket-news":
+        from .benchmarks.polymarket.operator import run
+
+        try:
+            return run(args)
+        except (OSError, ValueError) as exc:
+            parser.exit(1, f"polymarket-news: {exc}\n")
     if args.command == "a" and args.a_command == "run-set":
         if args.all == bool(args.benchmark_task_sets):
             parser.error("a run-set requires BENCHMARK=TASK_ID,... or --all")
