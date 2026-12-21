@@ -303,8 +303,14 @@ class Calibration:
             previous.append(prior["answer"])
         if not cases:
             return 0
-        review = self.request(
-            "corrections", CORRECTIONS, {"cases": cases}, ("basis", *cases)
+        # The generated contract can repeat the interpretation under dispute.
+        review, _ = ask(
+            self.client,
+            self.model,
+            self.folder / "corrections.json",
+            CORRECTIONS,
+            {"goal": self.suite.goal, "cases": cases},
+            ("basis", *cases),
         )
         if not review["basis"].strip() or any(
             review[k].strip().upper() != winner for k, winner in winners.items()

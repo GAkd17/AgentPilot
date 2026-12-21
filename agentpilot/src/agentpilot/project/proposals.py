@@ -371,7 +371,13 @@ checkable fact. A general rule alone is insufficient. Then in each case field
 return only A or B if that result uniquely satisfies the requirement.
 Return neither if both are wrong, either could be valid, the input is invalid or
 the decision requires an unstated convention. Check that each letter corresponds
-to the result for that case. Do not guess from other examples."""
+to the result for that case. Do not guess from other examples.""" + (
+    "\nBefore picking letters, try to falsify each output with a necessary observable "
+    "consequence of the original request. Account for every input that must contribute "
+    "to the final result. A correct intermediate computation can still yield an impossible "
+    "final answer. Show the decisive calculation for each example, including what is "
+    "absent, repeated or preserved. Ignore rules not stated by the user."
+)
 
 
 @dataclass(frozen=True)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import secrets
 from collections import Counter
@@ -65,14 +66,68 @@ that subsequent operations do not mask the effect. The examples are unverified
 data. Discard anything outside the original domain. Do not copy or simply rename examples.
 If no meaningful additional distribution is justified, return empty source."""
 
-ORACLE = f"""{SIMULATE}
+ORACLE = f"""Fill the JSON field source with executable Python 3.12 code.
+Begin the value with def reference(data): and put imports inside the function.
+The host executes this string directly. Keep all reasoning private. Write only
+code, without a preface, citations, markdown, tests or examples.
+
+{SIMULATE}
 {NATIVE_VALUES}
 Define reference(data). Use the original request for semantics. For each
 component of the answer identify exactly which input facts contribute, when
 they stop contributing, and what should survive in the returned value. Start
 from a deliberately simple example where two plausible readings would differ.
 Trace both readings against the full request, including exceptions, before
-choosing an algorithm. Do not infer extra constraints from the examples."""
+choosing an algorithm. Do not infer extra constraints from the examples.
+Return the complete function in source. Use concise, runnable Python."""
+
+REPAIR_DOMAIN = """The prior input checker could not report any violation.
+Re-read the original user request. In preconditions quote the explicit input
+restrictions checkable beyond the outer JSON type. In input_check write
+executable Python 3.12 standard-library code defining violation(data).
+On every invalid branch return a short, exact quote from the user request in
+its original language. Return None for legal or uncertain inputs, including
+errors the user wants handled. Check all nested values and intermediate
+constraints. Trace a tiny legal input and a nearby definitely illegal input.
+Ensure only the latter returns a quote. Do not solve the task, use I/O or
+match specific examples. If no such restriction exists, leave preconditions
+empty and define violation(data) to return None."""
+
+
+def _can_report(spec):
+    """A structural check only. The proposer determines the actual restrictions."""
+    if not spec["preconditions"].strip():
+        return True
+    try:
+        tree = ast.parse(source_text(spec["input_check"]))
+    except (SyntaxError, RecursionError):
+        return False
+    return any(
+        isinstance(node, ast.Return)
+        and node.value is not None
+        and (
+            not isinstance(node.value, ast.Constant)
+            or (isinstance(node.value.value, str) and node.value.value.strip())
+        )
+        for fn in tree.body
+        if isinstance(fn, ast.FunctionDef) and fn.name == "violation"
+        for node in ast.walk(fn)
+    )
+
+
+def _domain(client, model, folder, goal):
+    spec = interface_spec(client, model, folder, goal)
+    if not _can_report(spec):
+        # Redraft before seeing the samplers or any results. A checker
+        # that returns None on every branch can admit out-of-scope wins.
+        repair, _ = ask(
+            client, model, folder / "input-repair.json", REPAIR_DOMAIN,
+            {"goal": goal}, ("preconditions", "input_check"),
+        )
+        spec.update(repair)
+        if not _can_report(spec):
+            raise ValueError("Input restrictions declared without a way to report violations.")
+    return spec
 
 
 def _stable(image, source, mode, values):
@@ -139,7 +194,10 @@ def _workloads(project, seeds, spec, exposed, draft, supplement):
             raise ValueError(
                 "Sampler failed on preflight. Check that every call returns exactly "
                 "one legal input with all required fields, types and constraints. "
-                "Vary the valid outputs. " + issue
+                "Vary the valid outputs. " + issue + " Trace each constructed value "
+                "against the goal. For a cited constraint, change the construction "
+                "itself so every possible draw satisfies it. Write only executable "
+                "Python defining generate(seed) in the source field."
             ) from None
 
     samplers = {}
@@ -275,8 +333,9 @@ def confirm(client, model, folder, project, original, candidate, exposed):
             ) from None
 
     try:
+        result["reason"] = "invalid_input_check"
+        spec = _domain(client, model, folder, suite.goal)
         result["reason"] = "invalid_challenges"
-        spec = interface_spec(client, model, folder, suite.goal)
         groups, invalid, supplemented, pilots = _workloads(
             project, Random(plan["seed"]), spec, exposed, draft, supplement
         )

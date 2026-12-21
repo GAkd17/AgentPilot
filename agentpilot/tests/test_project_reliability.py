@@ -294,6 +294,37 @@ class ConfirmationTests(unittest.TestCase):
         self.assertNotIn("private", str(repair))
         self.assertEqual(result["fresh"], 2 * confirmation.DRAWS)
 
+    def test_dead_input_checker_can_be_repaired_before_sampling(self):
+        self.client.complete.side_effect = [
+            receipt({
+                **COMPATIBLE, "preconditions": "words",
+                "input_check": "def violation(x):\n    if x: return None\n    return",
+            }),
+            receipt({
+                "preconditions": "words",
+                "input_check": (
+                    "def violation(x): return 'words' if any(type(t)!=str for t in x) else None"
+                ),
+            }),
+        ]
+        spec = confirmation._domain(self.client, "model", self.root, GOAL)
+        self.assertEqual(json.loads(self.client.complete.call_args.args[0].prompt), {"goal": GOAL})
+        good, bad = author.input_issues("image", spec, GOAL, [["one"], [1]], strict=True)
+        self.assertIsNone(good)
+        self.assertIn("words", bad)
+
+    def test_repeated_dead_checker_cannot_supply_out_of_domain_gains(self):
+        self.client.complete.side_effect = [
+            receipt({**COMPATIBLE, "preconditions": "words"}),
+            receipt({"preconditions": "words", "input_check": "def violation(x): return None"}),
+        ]
+        result = confirmation.confirm(
+            self.client, "model", self.root / "broken", self.project, PROGRAM, GOOD, set()
+        )
+        self.assertEqual(result["reason"], "invalid_input_check")
+        self.assertEqual(result["outcome"], "held")
+        self.assertEqual(self.client.complete.call_count, 2)
+
     def test_preflight_reports_a_cited_constraint_for_a_broken_sampler(self):
         self.client.complete.side_effect = [
             receipt({**COMPATIBLE, "input_check": (

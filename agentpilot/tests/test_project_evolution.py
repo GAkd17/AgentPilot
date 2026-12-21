@@ -210,6 +210,8 @@ class EvolutionTests(unittest.TestCase):
         self.assertEqual(set(prompts[1]), blind_fields)
         self.assertEqual(set(prompts[2]), {"goal", "conflicts"})
         self.assertEqual(set(prompts[5]), blind_fields)
+        self.assertEqual(set(prompts[8]), {"goal", "cases"})
+        self.assertEqual(set(prompts[8]["cases"]["case_2"]), {"input", "A", "B"})
         self.assertEqual(
             prompts[3]["experiment"]["contradictions"],
             [

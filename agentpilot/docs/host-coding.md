@@ -319,9 +319,11 @@ can adjudicate. Each sees the original goal, an optional verbatim clause and
 unlabeled public examples. If the proposer paraphrases a clause during a repair,
 another call may locate the relevant passage. Only a direct substring of the
 original goal can be highlighted. A disagreement on private cases rejects the draft.
-For changes to public answers, a separate request compares the old and
-proposed outputs without identifying their origins. The review includes incidental changes to older
-cases. An ambiguous or contrary verdict rejects the revision.
+For changes to public answers, a separate request receives only the original
+goal and anonymous alternatives for each input. A generated contract can
+repeat the disputed assumption. The proposer tries to disprove both outputs
+and gives a checkable calculation for each case, including incidental changes
+to older cases. An ambiguous or contrary verdict rejects the revision.
 Checks run in the same isolated Docker environment. The worker
 never receives the grader, control implementations or private comparison rows.
 Different model calls can still share a mistake or reject a valid correction.
@@ -387,7 +389,12 @@ ordinary ranking throughout.
 
 1. Freeze the two program digests, active evaluation, random seed, sampling
    budget and decision rule in `confirmation/plan.json`.
-2. From the goal and public contract, independently draft one sampler for
+2. Check the input predicate before generating workloads. When it declares
+   restrictions but has no return expression that could report a violation,
+   ask the proposer to derive it again from the goal alone. An unresolved
+   mismatch keeps the original program. This structural check cannot prove
+   that the predicate covers all the user's requirements.
+3. From the goal and public contract, independently draft one sampler for
    ordinary usage and one for challenging interactions. Neither sees programs,
    scores or previous tests. Pilot each on 16 seeds. If invalid draws leave
    a single repeated fallback or no valid input, request a repair before
@@ -402,7 +409,7 @@ ordinary ranking throughout.
    draws and inputs that violate a cited requirement consume their budget.
    Exclude repeats from pilots, either split, controls, recorded public
    experiments or another workload. A broken input checker blocks publication.
-3. Derive a separate executable reference from the original goal, top-level
+4. Derive a separate executable reference from the original goal, top-level
    types and unlabeled development inputs. Check controls and verify that the
    reference can run and return the right type on excluded pilots. A repair
    attempt can use the public interface description for formatting. Preflight
@@ -414,7 +421,7 @@ ordinary ranking throughout.
    references support. A regression under either reference, a candidate
    exception, an unstable execution or an unusable workload keeps the original.
    A difference between references cannot earn credit.
-4. The pooled one-sided exact paired sign test must also meet 0.05. With
+5. The pooled one-sided exact paired sign test must also meet 0.05. With
    no losses this takes at least five distinct wins. Only `confirmed` replaces
    the original in `best.py`. See `confirmation` in `evolution.json` for the
    verdict. The run closes after this comparison. Keep these results out of
@@ -434,7 +441,8 @@ decisions, new code, checks and controls. Allow for an optional generator,
 comparison retries, an input transformation, a probe restatement when
 needed and a separate interface review with optional type clarification on
 an otherwise qualified extension. Terminal confirmation adds an interface
-check with optional clarification, two sampler drafts and one executable
+check with optional clarification and one possible input predicate repair,
+two sampler drafts and one executable
 reference. Each primary draft allows up to three attempts before measurement.
 There can also be one supplemental sampler request per workload. The outer
 model handles these calls. The costs apply even when publication is withheld.
