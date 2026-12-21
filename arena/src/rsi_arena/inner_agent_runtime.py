@@ -23,6 +23,7 @@ _BUILTIN_REF = re.compile(r"builtin:(?P<name>[a-z0-9][a-z0-9-]*)\Z")
 _BUILTIN_SUPPORT = {
     "builtin:terminus-2": frozenset({"aime", "tb2", "swe", "browsecomp_plus"}),
     "builtin:mini-swe-agent": frozenset({"swe"}),
+    "builtin:pi": frozenset({"polymarket"}),
 }
 _PYTHON_SUPPORT = frozenset({"aime", "tb2", "swe", "browsecomp_plus"})
 

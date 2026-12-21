@@ -1,0 +1,56 @@
+# Run the frozen development set once. The operator supplies the release and Pi runtime.
+[benchmark_runtime.inner_agent]
+ref = "builtin:pi"
+
+[baseline]
+cwd = "."
+candidate_root = "."
+command = ["rsi-arena", "a", "run-set", "--all", "--json"]
+
+[arena]
+attempt_cap = 1
+concurrency = 1
+
+[[benchmarks]]
+name = "polymarket"
+
+[benchmarks.config]
+cell_id = "pi-polymarket"
+runtime_file = "~/.config/rsi-arena/polymarket/runtime.json"
+model = "deepseek-v4.1-flash-economy"
+reasoning_effort = "low"
+
+[benchmarks.config.campaign_freeze]
+schema = "campaign-freeze"
+campaign_id = "polymarket-november-2026-smoke"
+held_out_sealed = true
+freeze_id = "sha256:d8905172f1579cde879413a6a2de4ad05589d10501ab0912a2d9da0ef4933c2a"
+
+[benchmarks.config.campaign_freeze.benchmarks]
+
+[benchmarks.config.campaign_freeze.benchmarks.polymarket]
+source_reference = "sha256:cafdbf3f1e8354b8c7f4727b19c1217b2703bfc8457604d62aefcff4b0ca875c"
+task_catalog_ref = "polymarket-november-2026-v1"
+
+[benchmarks.config.campaign_freeze.cells]
+
+[benchmarks.config.campaign_freeze.cells.pi-polymarket]
+method = "pi"
+benchmarks = ["polymarket"]
+
+[benchmarks.config.campaign_freeze.dataset_boundaries]
+
+[benchmarks.config.campaign_freeze.dataset_boundaries.polymarket]
+schema = "dataset-boundary"
+
+[benchmarks.config.campaign_freeze.dataset_boundaries.polymarket.development_set]
+ordered_task_ids = ["pm-629337"]
+digest = "sha256:6aec235ea85df2c45a75ee15222661be0357a13c5560cab1d0c5ee9543033248"
+
+[benchmarks.config.campaign_freeze.dataset_boundaries.polymarket.development_set.task_clusters]
+pm-629337 = "governor"
+
+[benchmarks.config.campaign_freeze.dataset_boundaries.polymarket.held_out_set]
+opaque_identity = "polymarket-november-2026-reserve"
+digest = "sha256:a7b5e4a270ed35a9720c4fbf3f2936f60183dd61c606f15503b45b07256fe977"
+count = 1
