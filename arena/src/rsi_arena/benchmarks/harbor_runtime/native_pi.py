@@ -39,7 +39,18 @@ def prepare_session(root, site):
 
 
 async def invoke_pi(
-    root, site, timeout, ticket, *, prompt, trace, stderr, docker_args, mounts=()
+    root,
+    site,
+    timeout,
+    ticket,
+    *,
+    prompt,
+    trace,
+    stderr,
+    docker_args,
+    mounts=(),
+    build_dir: Path | None = None,
+    persist_session: bool = True,
 ):
     """Run native Pi using the workspace and session configured for this task."""
     model = site.model
@@ -60,13 +71,18 @@ async def invoke_pi(
         if getattr(site, "enable_subagents", False):
             env["ARENA_PI_ENABLE_SUBAGENTS"] = "1"
         name = "arena-pi-" + uuid4().hex
+        session_args = (
+            ["--session", str(Path("/pi-state") / SESSION_FILE)]
+            if persist_session
+            else ["--no-session"]
+        )
         args = [
             *docker_args,
             *mounts,
             "--name",
             name,
             "--workdir=/app",
-            *_mount(root / "build", "/opt/pi"),
+            *_mount(build_dir or root / "build", "/opt/pi"),
             *_mount(
                 Path(pi_provider_route.__file__).with_name("pi_launch.sh"),
                 "/opt/pi_launch.sh",
@@ -94,8 +110,7 @@ async def invoke_pi(
                 model["id"],
                 "--thinking",
                 site.effort,
-                "--session",
-                str(Path("/pi-state") / SESSION_FILE),
+                *session_args,
                 "--print",
                 "--mode",
                 "json",

@@ -25,6 +25,8 @@ classifiers = [
 dependencies = []
 
 [project.optional-dependencies]
+trading = ["aiohttp>=3.9,<4", "exchange-calendars>=4.11,<5"]
+trading-news = ["rsi-arena[trading]", "pyarrow>=18"]
 polymarket = ["aiohttp>=3.9,<4", "tomli-w>=1"]
 dsh-baseline = [
     "deepseek-harness-sdk==0.1.0rc6",
@@ -62,6 +64,7 @@ shinka-baseline = [
 ]
 
 [project.scripts]
+rsi-arena-trading = "rsi_arena.benchmarks.trading.__main__:main"
 rsi-arena = "rsi_arena.cli:main"
 rsi-arena-usage = "rsi_arena.webui.usage:main"
 rsi-arena-webui = "rsi_arena.webui.__main__:main"
