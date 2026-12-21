@@ -58,6 +58,9 @@ ignore local `.env` files; it cannot be enabled from `.env` itself.
 | `OPENSPACE_MCP_SERVERS_JSON` | MCP server definitions (JSON) | — |
 | `ANTHROPIC_API_KEY` | Optional Anthropic key for `web_search` server-side search | — |
 | `TAVILY_API_KEY` / `BRAVE_SEARCH_API_KEY` / `SERPAPI_API_KEY` | Optional fallback search provider keys | — |
+| `OPENSPACE_WEB_SEARCH_PROVIDER` | Comma-separated search providers in priority order, e.g. `keenable,duckduckgo`. An explicit `web.search.provider_order` takes precedence. | — |
+| `KEENABLE_API_KEY` | Optional key for searches that explicitly select Keenable. The key alone does not enable it. | — |
+| `OPENSPACE_KEENABLE_SEARCH_URL` | Optional trusted endpoint that receives the search query and any configured Keenable key | — |
 | `OPENSPACE_WEB_FETCH_MODEL` | Optional model override for applying prompts to fetched pages | — |
 | `OPENSPACE_ENABLE_RECORDING` | Record execution traces | `true` |
 | `OPENSPACE_MAX_OUTPUT_TOKENS_RECOVERY_LIMIT` | Number of no-tool max-output recovery nudges before stopping a turn | `3` |
@@ -249,13 +252,23 @@ Layered system — later files override earlier ones:
 | Section | Key Fields | Description |
 |---------|-----------|-------------|
 | `shell` | `mode`, `timeout`, `conda_env`, `working_dir` | `"local"` only, command timeout (default: `60`s) |
-| `web.search` | `search_model`, `search_api_key`, `search_base_url`, `max_searches_per_call`, `fallback_search_provider` | Web search settings; uses provider server-side search when configured, then provider fallback |
+| `web.search` | `search_model`, `search_api_key`, `search_base_url`, `max_searches_per_call`, `provider_order`, `fallback_search_provider` | By default, try Anthropic when configured, then the fallback providers. Set `provider_order` to override this order. |
 | `web.fetch` | `summarize_model`, `max_content_length`, `request_timeout`, `user_agent`, `preapproved_domains` | Web fetch settings; fetches URLs locally and applies a secondary model when needed |
 | `gui` | `mode`, `timeout`, `driver_type`, `screenshot_on_error`, `enable_visual_analysis`, `visual_analysis_mode`, `visual_analysis_timeout`, `visual_analysis_model` | Local/server mode, automation driver, GUI visual analysis fallback policy |
 | `mcp` | `timeout`, `sandbox`, `eager_sessions` | Request timeout (`30`s), E2B sandbox, lazy/eager server init |
 | `tool_search` | `search_mode`, `max_tools`, `enable_llm_filter` | `"hybrid"` (semantic + LLM), max tools to return (`40`), embedding cache |
 | `tool_quality` | `enabled`, `enable_persistence`, `enable_quality_ranking` | Quality tracking for ranking and reporting |
 | `skills` | `enabled`, `skill_dirs`, `listing_enabled`, `discovery_enabled`, `discovery_max_results`, `post_tool_query_builder_*` | Skill exposure uses lightweight listing/discovery plus explicit `Skill` invocation. |
+
+#### Optional Keenable search
+
+Set `web.search.provider_order` to `["keenable"]` or set
+`OPENSPACE_WEB_SEARCH_PROVIDER=keenable` to send search queries to Keenable.
+Add `duckduckgo` after `keenable` to retry there on errors. Domain filters
+apply locally to the returned links. Keenable uses its
+[public endpoint](https://docs.keenable.ai/api-reference/search-public) by
+default, subject to per-IP limits. Set `KEENABLE_API_KEY` for authenticated
+requests.
 
 ### Security config (`config_security.json`)
 

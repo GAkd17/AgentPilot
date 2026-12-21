@@ -116,12 +116,12 @@ class WebSearchConfig(BaseModel, ConfigMixin):
         "duckduckgo",
         description=(
             "Comma-separated fallback providers after Anthropic server-side search. "
-            "Supported: tavily, brave, serpapi, duckduckgo."
+            "Supports tavily, brave, serpapi, keenable and duckduckgo."
         ),
     )
     provider_order: List[str] = Field(
         default_factory=list,
-        description="Optional explicit provider order. Overrides automatic Anthropic + fallback ordering.",
+        description="Explicit provider order. Overrides OPENSPACE_WEB_SEARCH_PROVIDER and automatic ordering.",
     )
 
 

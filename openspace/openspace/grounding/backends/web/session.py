@@ -29,6 +29,7 @@ from openspace.tools.web_search_tool import (
     AnthropicServerWebSearchProvider,
     BraveSearchProvider,
     DuckDuckGoHTMLSearchProvider,
+    KeenableSearchProvider,
     MAX_SEARCH_USES,
     SerpAPISearchProvider,
     TavilySearchProvider,
@@ -192,6 +193,9 @@ def _provider_names(search_cfg: WebSearchConfig) -> list[str]:
     explicit = [name.strip() for name in search_cfg.provider_order if name.strip()]
     if explicit:
         return _dedupe(explicit)
+    configured = _split_csv(os.getenv("OPENSPACE_WEB_SEARCH_PROVIDER", ""))
+    if configured:
+        return _dedupe(configured)
 
     names: list[str] = []
     api_key = _resolve_env_placeholder(search_cfg.search_api_key) or os.getenv("ANTHROPIC_API_KEY")
@@ -259,6 +263,8 @@ def _build_search_provider(
         return TavilySearchProvider(max_results=max_results)
     if normalized == "brave":
         return BraveSearchProvider(max_results=max_results)
+    if normalized == "keenable":
+        return KeenableSearchProvider(max_results=max_results)
     if normalized in {"serpapi", "serp"}:
         return SerpAPISearchProvider(max_results=max_results)
     if normalized in {"duckduckgo", "ddg"}:
