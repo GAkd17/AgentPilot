@@ -11,7 +11,7 @@ from pprint import pformat
 from agentpilot.domain.common import canonical_json
 from agentpilot.evaluation.open_ended import Suite, calibrate_evaluation
 
-from .author import NATIVE_VALUES, author, comparison_request
+from .author import NATIVE_VALUES, author, source_text
 from .checks import answers, check_controls, check_inputs, design, matches, measure
 from .models import DispatchError, ask, save
 from .proposals import (
@@ -23,6 +23,7 @@ from .proposals import (
     REGRESSION,
     REVIEW,
     SIMULATE,
+    TRANSFORM,
     WITNESS,
     Proposal,
 )
@@ -194,37 +195,61 @@ class Calibration:
     def pair(self, fresh):
         if not fresh:
             return []
-        keys = {f"case_{i}": [p["dimension"], p["input"]] for i, p in enumerate(fresh)}
-        data = comparison_request(keys)
+        # Keep the description and the value in distinct fields. An unlabeled
+        # two-element list is easy to misread as a request for another caption.
+        cases = {
+            f"case_{i}": {"dimension": p["dimension"], "input": p["input"]}
+            for i, p in enumerate(fresh)
+        }
         seen = {
             canonical_json(json.loads(c.specification)["input"])
             for c in self.suite.development
         }
         seen.update(canonical_json(p["input"]) for p in fresh)
         seen.update(self.exposed)
-        # Reject a copied public input before any private measurement. A failed
-        # private comparison never generates feedback for the pair author.
+        # Repair syntax and public collisions before measuring anything. Never
+        # use execution, existing hidden inputs or outcomes as author feedback.
+        pending = dict(cases)
+        values = {}
+        errors = {}
         for role in ("comparison", "comparison-retry"):
-            reply = self.request(role, PAIR, data, tuple(keys))
-            try:
-                pairs = [
-                    [
-                        *keys[key],
-                        reply[key]
-                        if key in data["text_fields"]
-                        else json.loads(reply[key], strict=False),
-                    ]
-                    for key in keys
-                ]
-                distinct = {canonical_json(right) for _, _, right in pairs}
-                if not (seen & distinct) and len(distinct) == len(pairs):
-                    return pairs
-            except json.JSONDecodeError:
-                pass
-            data["instruction"] = (
-                "Create different inputs. Keep text_fields as direct strings."
+            text = [k for k, case in pending.items() if isinstance(case["input"], str)]
+            data = {"development": pending, "text_fields": text}
+            if errors:
+                data["errors"] = errors
+            reply = self.request(role, PAIR, data, tuple(pending))
+            errors = {}
+            for key, raw in reply.items():
+                try:
+                    value = raw if key in text else json.loads(raw, strict=False)
+                    encoded = canonical_json(value)
+                except ValueError:
+                    errors[key] = "Encode the input value as JSON. Omit the description."
+                    continue
+                if encoded in seen:
+                    errors[key] = "Repeated input. Use a different scenario."
+                    continue
+                values[key] = value
+                seen.add(encoded)
+                del pending[key]
+            if not pending:
+                break
+        if pending:
+            draft = self.request(
+                "transform", TRANSFORM, {"development": pending}, ("source",)
             )
-        raise Rejected("The comparison author could not produce distinct inputs.")
+            variants = answers(
+                self.image, source_text(draft["source"]), "variant", list(pending.values())
+            )
+            for key, row in zip(pending, variants, strict=True):
+                if "answer" not in row or canonical_json(row["answer"]) in seen:
+                    raise Rejected("The comparison author could not produce distinct, valid inputs.")
+                values[key] = row["answer"]
+                seen.add(canonical_json(values[key]))
+        return [
+            [case["dimension"], case["input"], values[k]]
+            for k, case in cases.items()
+        ]
 
     def audit_targets(self, proposal):
         public = proposal.audit or [
@@ -287,7 +312,14 @@ class Calibration:
         probes = proposal.probes
         if not probes and proposal.action == "repair_evaluator":
             independent, probes = self.audit_targets(proposal)
-        drafts = {f"case_{i}": probe for i, probe in enumerate(probes)}
+        # Separate experiments can independently rediscover the same example.
+        # It is one observation even if its descriptions differ.
+        distinct = {}
+        for probe in probes:
+            prior = distinct.setdefault(canonical_json(probe["input"]), probe)
+            if canonical_json(prior["expected"]) != canonical_json(probe["expected"]):
+                raise Rejected("The same public input has conflicting proposed answers.")
+        drafts = {f"case_{i}": p for i, p in enumerate(distinct.values())}
         review = self.request(
             "review",
             REVIEW,

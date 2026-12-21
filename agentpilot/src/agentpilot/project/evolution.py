@@ -26,6 +26,7 @@ from .proposals import (
     investigate,
     propose,
     reconcile,
+    search_differences,
 )
 from .repository import Repository
 from .sandbox import ExecutionFailure
@@ -255,7 +256,11 @@ class SelectionReview:
                 if "answer" not in result or not matches(row[target], result["answer"]):
                     check["status"] = "disagreed"
                     return False
-                public[f"change_{i}"] = {**row, "simulation": result, "matches": target}
+                public[f"change_{i}"] = {
+                    "input": row["input"],
+                    "simulation": result,
+                    "alternative": row["B" if target == "A" else "A"],
+                }
 
             # Withhold the ranking, first verdict, scores, controls and private data.
             check["receipt"] = f"corroboration-{key}.json"
@@ -263,9 +268,9 @@ class SelectionReview:
                 self.client,
                 self.model,
                 self.root / check["receipt"],
-                PROMOTION + CORROBORATE,
+                CORROBORATE,
                 {"goal": evidence["goal"], "differences": public},
-                ("winner", "reason", "support"),
+                ("reason", "support"),
             )
         except DispatchError:
             raise
@@ -276,11 +281,7 @@ class SelectionReview:
             support=review["support"].strip(),
             reason=review["reason"].strip(),
         )
-        if (
-            review["winner"].strip().upper() != target
-            or not check["reason"]
-            or check["support"] not in public
-        ):
+        if not check["reason"] or check["support"] not in public:
             return False
         check["status"] = "supported"
         decision["initial_reason"] = decision["reason"]
@@ -316,6 +317,10 @@ def _review(
         if compared:
             decision["compared"] = compared
             decision["compared_program"] = digest(alternative)
+            search_differences(
+                client, model, folder, project, source, alternative, experiment, exposed
+            )
+            decision["search_differences"] = len(experiment.get("search", ()))
         context.simulate(experiment)
         reconcile(
             client,

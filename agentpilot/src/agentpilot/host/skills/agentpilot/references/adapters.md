@@ -69,6 +69,13 @@ The proposer predicts public trial outcomes and returns structured requests.
 The host runs them and can check conflicting predictions with a blind simulation.
 The proposer sees diffs and public cases gained or lost. It can request one
 measured edit from the last batch by name for the same trials and follow-ups.
+When hand examples do not distinguish the edit, the proposer can generate
+additional public trials in a separate sandbox. Check `search-trials.json`
+for the full public search and `search_differences` for the number surfaced.
+Use `add_tasks` for both new coverage and regression challenges. Use
+`repair_evaluator` to audit a suspected wrong grader target. A trial ID
+for task addition proposes the simulation result when available, otherwise
+the original prediction. Both require verification.
 Inspect the local `compared_program` digest and the public `alternative`
 observations. A verified extension can
 retest an earlier positive but inconclusive gain under the original admission

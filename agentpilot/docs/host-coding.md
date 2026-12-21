@@ -214,6 +214,14 @@ The outer proposer uses English instructions and structured responses. It has
 no shell or provider-native tools. The host executes requests at specific points
 in the review and validates the results before changing a suite or a program.
 
+| Decision | Structured request | Host responsibility |
+| --- | --- | --- |
+| Find a counterexample | `trials`, optional `compare` | Resolve the named edit, isolate execution and compare observed outputs. |
+| Test a new behavior or plausible shortcut | `add_tasks` with public probes | Verify targets, check which behavior the probes expose and create independent pairs. |
+| Investigate a grading defect | `repair_evaluator` with input IDs or corrections | Recompute targets and verify any proposed reference replacement. |
+| Assess the current targets | `trust` with optional disputed IDs | Protect the incumbent and check sensitivity to disputed pairs. |
+| Continue or stop | `continue_program_rsi` or `finish` | Respect the batch budget and verify completion on both splits. |
+
 The proposer first designs a small experiment from the goal, incumbent code,
 development inputs and public progress. It predicts results before seeing the
 answers. For example, two different inputs may have the same required output.
@@ -228,10 +236,18 @@ request `compare` with one local candidate name, or return `none`. The host
 provides `candidate_changes` with the source diff and IDs of public cases gained
 or lost relative to the current program. This includes edits that did not enter
 the archive. It withholds private results and admission decisions.
-Only the named, measured implementation can be run on the same public trials
-and follow-ups. The response cannot specify a path or executable. Trial results
-are diagnostic. A public tie can motivate a new distinguishing test, and a
-narrow improvement can motivate a test of whether the change generalizes.
+Only a local name can identify a comparison candidate. A valid nomination
+survives an empty or malformed trial list. The host withholds an entire trial
+set if any input overlaps protected cases. It never identifies a matching row.
+
+If the trials reveal no new difference, the proposer can supply a bounded
+Python generator or decline the search. The host calls `generate(covered)`
+in a separate sandbox with public development inputs. It accepts at most 64
+proposed trials, runs the actual programs and grader independently, and
+returns up to six distinguishing examples, taking one per proposed dimension
+first. This limit bounds the review context. A dimension name alone does
+not establish semantic diversity. All executed search inputs stay out of
+new private pairs. Search results carry no score or admission credit.
 
 When the public evidence conflicts, a separate call receives the original goal
 and the distinct answers for each disputed input without their origins. It can
@@ -240,7 +256,13 @@ host runs these trials under the same isolation and checks the new observations
 against the simulation when available.
 
 The proposer reviews the results, the public contract, the actual development
-answers and prior feedback. It chooses the number and scope of probes. For a
+answers and prior feedback. The host lists exact differences from the grader
+separately for the incumbent, predictions, candidate and simulation.
+The proposer decides which results the goal supports and chooses the number
+and scope of probes. For `add_tasks`, a trial ID proposes the independently
+simulated result when available, otherwise the original prediction. A complete
+probe can propose a different answer. Repeated public inputs count once and
+conflicting targets for the same input invalidate the draft. For a
 repair it can select development and trial IDs to recompute, even if its earlier
 prediction was wrong. An empty repair list requests a fresh computation over
 the public suite and trials together. If an otherwise valid proposal misstates
@@ -249,6 +271,12 @@ eligible public IDs for the same action. Only verified cases enter the suite.
 Unscored trials never go to the program worker.
 New probes need independent review and an executable reference. A separate request
 creates comparison inputs distinct from the public trials and development set.
+Before measurement, the author can replace malformed values or duplicates.
+If direct generation still fails, the host can run a proposed input transformation
+in the sandbox on the remaining unlabeled public examples. Private measurements
+never guide these retries. If a new probe exposes a reference disagreement in
+`both` mode it must pass the full correction checks below. In `tasks` mode
+the reference stays locked.
 A probe can expose a bug in the current program even when it already fails other tasks.
 Otherwise a disposable weaker implementation must demonstrate a missed regression
 on both splits via [evaluation calibration](environment-adapters.md#calibrating-an-open-ended-evaluation).
@@ -311,8 +339,10 @@ If that review favors the incumbent or requests a hold while the proposer
 trusts the ranking, the host can investigate the conflict once. An independent
 implementation sees only the goal and the unlabeled public inputs where the
 programs differ. It must pass the controls and reproduce the higher-ranked
-program's output on **every** difference. Only then can another anonymous
-reviewer support the change by citing a specific verified example. Inspect
+program's output on **every** difference. A reviewer then gets the simulated
+results and conflicting alternatives without the prior verdict or program
+identities. It must cite a verified improvement by change ID and explain the
+evidence, or return `none` for an unresolved conflict. Inspect
 `selection.corroboration` and the original verdict. Any missing support keeps
 the incumbent. This path cannot override a proposer hold or admit an edit.
 Repeated evidence reuses the same receipts. With identical public behavior a trusted ranking
@@ -323,7 +353,8 @@ selected and held programs on previously unseen inputs.
 **Cost and evidence.** These commands make paid OpenRouter requests. The optional
 `--outer-model` on `project evolve` selects the model for evaluation research only.
 Each review may involve paid calls for experiments, simulation, conflict resolution,
-decisions, new code, checks and controls. Allow for a probe restatement when
+decisions, new code, checks and controls. Allow for an optional generator,
+comparison retries, an input transformation, a probe restatement when
 needed and a separate interface review with optional type clarification on
 an otherwise qualified extension. A proposed program replacement can incur
 one paid comparison and up to two additional calls to resolve a conflict.
@@ -335,8 +366,10 @@ admissions and the selected digest, `best.py` for the selected source,
 runtime records. With the combined command these are under `evolution/`.
 When present, `review-*/observations.json` records predictions, actual outputs,
 suspected contradictions, simulations and follow-up evidence. A requested
-comparison records `compared` and the alternative's outputs. The corresponding
-decision records `compared_program` locally. Inspect `trust`, `disputed`
+comparison records `compared` and the alternative's available outputs. The
+decision records `compared_program` and the number of search examples passed
+to review in `search_differences`. Inspect `search-trials.json` for all executed
+search cases, including agreements. Inspect `trust`, `disputed`
 and, when present, `selection` on each version and batch for the ranked program,
 outcome, reason and any `selection-*.json` receipt. An accepted decision's `shared_errors`
 counts public corrections where the program produced the old grader's wrong answer

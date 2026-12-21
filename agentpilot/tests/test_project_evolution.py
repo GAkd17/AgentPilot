@@ -13,7 +13,12 @@ from agentpilot.project.calibration import Calibration, Rejected, inputs
 from agentpilot.project.evidence import Census
 from agentpilot.project.models import DispatchError
 from agentpilot.project.prepare import digest, prepare
-from agentpilot.project.proposals import Proposal, investigate, propose
+from agentpilot.project.proposals import (
+    Proposal,
+    investigate,
+    propose,
+    search_differences,
+)
 from agentpilot.project.repository import Repository
 from agentpilot.project.sandbox import ExecutionFailure
 from test_project_adapter import (
@@ -880,7 +885,7 @@ class EvolutionTests(unittest.TestCase):
             "a": {"comparison": 1, "development": 1},
             "b": {"comparison": 2, "development": 2},
         }
-        for support, expected in [("change_0", "b"), ("unknown", "a")]:
+        for support, expected in [("change_0", "b"), ("none", "a"), ("unknown", "a")]:
             with self.subTest(support=support):
                 guard.root = self.root / support
                 guard.root.mkdir()
@@ -888,7 +893,7 @@ class EvolutionTests(unittest.TestCase):
                 self.client.complete.side_effect = [
                     receipt({"winner": "A", "reason": "Count all occurrences."}),
                     receipt({"source": REFERENCE}),
-                    receipt({"winner": "B", "reason": "Duplicates count once.", "support": support}),
+                    receipt({"reason": "Duplicates count once.", "support": support}),
                 ]
                 for _ in range(2):
                     record = {}
@@ -897,7 +902,14 @@ class EvolutionTests(unittest.TestCase):
                 self.assertEqual(self.client.complete.call_count, 3)
                 prompts = [json.loads(c.args[0].prompt) for c in self.client.complete.call_args_list]
                 self.assertEqual(prompts[1], {"goal": GOAL, "unlabeled_inputs": [["one", "one"]]})
-                self.assertEqual(prompts[2]["differences"]["change_0"]["matches"], "B")
+                self.assertEqual(
+                    prompts[2]["differences"]["change_0"],
+                    {
+                        "input": ["one", "one"],
+                        "simulation": {"answer": 1},
+                        "alternative": {"answer": 2},
+                    },
+                )
                 self.assertNotIn("private", json.dumps(prompts))
                 self.assertNotIn("occurrences", json.dumps(prompts))
                 self.assertNotIn("comparison", json.dumps(prompts))
@@ -1358,7 +1370,18 @@ class EvolutionTests(unittest.TestCase):
                     [],
                     {"candidate_0": Alternative(GOOD, "public", True)},
                 )
-            self.assertFalse(result)
+            if name == "candidate_0":
+                self.assertEqual(
+                    result,
+                    {
+                        "compared": name,
+                        "public_gains": [],
+                        "public_losses": [],
+                        "trials": {},
+                    },
+                )
+            else:
+                self.assertFalse(result)
             run.assert_not_called()
 
     def test_only_gains_independent_of_dispute_can_be_reviewed(self):
@@ -1430,4 +1453,170 @@ class EvolutionTests(unittest.TestCase):
         self.assertEqual(
             json.loads(self.client.complete.call_args.args[0].prompt)["text_fields"],
             ["case_0"],
+        )
+
+    def test_pair_retries_only_malformed_descriptions_and_public_collisions(self):
+        ctx = self.context()
+        ctx.exposed.add('["seen"]')
+        self.client.complete.side_effect = [
+            receipt({"case_0": '["q"]', "case_1": "a description", "case_2": '["seen"]'}),
+            receipt({"case_1": '["z"]', "case_2": '["w"]'}),
+        ]
+        result = ctx.pair([probe([v], 1) for v in ("a", "b", "c")])
+        self.assertEqual([row[2] for row in result], [["q"], ["z"], ["w"]])
+        retry = json.loads(self.client.complete.call_args.args[0].prompt)
+        self.assertEqual(set(retry["development"]), {"case_1", "case_2"})
+        self.assertEqual(
+            retry["development"]["case_1"],
+            {"dimension": "case sensitivity", "input": ["b"]},
+        )
+        self.assertIn("JSON", retry["errors"]["case_1"])
+        self.assertIn("Repeated", retry["errors"]["case_2"])
+        self.assertNotIn("private", json.dumps(retry))
+        self.assertNotIn("expected", json.dumps(retry))
+
+    def test_task_id_uses_blind_execution_without_overwriting_wrong_forecast(self):
+        first = probe(["A", "a"], 99)
+        trial = {
+            "prediction": first,
+            "program": {"answer": 1},
+            "alternative": {"answer": 3},
+            "grader": {"answer": 2},
+            "simulation": {"answer": 2},
+        }
+        self.client.complete.return_value = plan("add_tasks", "trial_0")
+        choice = propose(
+            self.client, "model", self.root, mode="both", goal=GOAL, contract="text",
+            source=WEAK, development={}, history=[], experiment={"trials": {"trial_0": trial}},
+        )
+        self.assertEqual(choice.probes, (probe(["A", "a"], 2),))
+        self.assertEqual(first["expected"], 99)
+        data = json.loads(self.client.complete.call_args.args[0].prompt)
+        self.assertEqual(
+            data["observed_differences"],
+            {
+                "current_development": [],
+                "program_trials": ["trial_0"],
+                "alternative_trials": ["trial_0"],
+                "prediction_trials": ["trial_0"],
+            },
+        )
+        self.assertEqual(
+            set(data["allowed_actions"]),
+            {"add_tasks", "repair_evaluator", "finish", "continue_program_rsi"},
+        )
+
+    def test_search_only_surfaces_new_public_differences_and_keeps_predictions_separate(self):
+        project = evolution.Project.read(self.seed())
+        generated = [
+            probe(["one", "one"], 1),
+            probe(["equal"], 1),
+            probe(["a", "a"], 99),
+            probe(["a", "a"], 99),
+        ]
+        self.client.complete.return_value = receipt(
+            {"source": f"def generate(covered): return {generated!r}"}
+        )
+        exposed = set()
+        evidence = {"compared": "candidate_0", "trials": {}}
+        for _ in range(2):
+            search_differences(
+                self.client, "model", self.root, project, PROGRAM, GOOD, evidence, exposed
+            )
+        self.assertEqual(self.client.complete.call_count, 1)
+        self.assertEqual(evidence["search"], ["trial_0"])
+        row = evidence["trials"]["trial_0"]
+        self.assertEqual(row["prediction"]["expected"], 99)
+        self.assertEqual(row["program"], {"answer": 2})
+        self.assertEqual(row["alternative"], {"answer": 1})
+        self.assertEqual(row["grader"], {"answer": 1})
+        self.assertEqual(exposed, {'["a","a"]', '["equal"]'})
+        data = json.loads(self.client.complete.call_args.args[0].prompt)
+        self.assertEqual(set(data), {"goal", "program", "alternative", "hypothesis", "covered"})
+        self.assertNotIn("private", json.dumps(data))
+        self.assertNotIn("expected", json.dumps(data))
+
+    def test_search_skips_protected_or_invalid_batches_without_partial_feedback(self):
+        project = evolution.Project.read(self.seed())
+        for index, cases in enumerate((
+            [probe(["a", "a"], 1), probe(["private"], 1)],
+            [probe(["x", "x"], 1)],
+            [probe(["a", "a"], 1)] * 65,
+            [{"input": ["x"]}],
+        )):
+            folder = self.root / str(index)
+            folder.mkdir()
+            self.client.complete.return_value = receipt(
+                {"source": f"def generate(covered): return {cases!r}"}
+            )
+            experiment = {"trials": {}}
+            exposed = set()
+            with patch("agentpilot.project.proposals.answers", wraps=checks.answers) as run:
+                search_differences(
+                    self.client, "m", folder, project, PROGRAM, GOOD, experiment, exposed
+                )
+            self.assertEqual([call.args[2] for call in run.call_args_list], ["generate"])
+            self.assertEqual(experiment, {"trials": {}})
+            self.assertFalse(exposed)
+            self.assertFalse((folder / "search-trials.json").exists())
+
+    def test_duplicate_public_trials_are_not_counted_as_additional_evidence(self):
+        ctx = self.context()
+        example = probe(["repeat", "repeat"], 1)
+        with self.assertRaisesRegex(Rejected, "conflicting"):
+            ctx.verify(Proposal("add_tasks", "test", (example, {**example, "expected": 2})))
+        self.client.complete.side_effect = [
+            receipt({"case_0": "accept"}),
+            receipt({"source": REFERENCE}),
+            receipt({"case_0": '["new","new"]'}),
+        ]
+        result = ctx.verify(Proposal("add_tasks", "test", (example, example)))
+        self.assertEqual(len(result.suite.tasks), len(ctx.suite.tasks) + 1)
+
+    def test_pair_transformation_only_receives_unlabeled_unresolved_public_inputs(self):
+        ctx = self.context()
+        self.client.complete.side_effect = [
+            receipt({"case_0": '["new"]', "case_1": "description"}),
+            receipt({"case_1": '["x"]'}),
+            receipt({"source": 'def variant(case): return case["input"] * 2'}),
+        ]
+        rows = ctx.pair([probe(["y"], 1), probe(["x"], 1)])
+        self.assertEqual([row[2] for row in rows], [["new"], ["x", "x"]])
+        request = json.loads(self.client.complete.call_args.args[0].prompt)
+        self.assertEqual(
+            request["development"],
+            {"case_1": {"input": ["x"], "dimension": "case sensitivity"}},
+        )
+        self.assertNotIn("new", json.dumps(request))
+        self.assertEqual(set(request), {"goal", "contract", "development"})
+
+    def test_transform_cannot_copy_a_public_case_or_retry_after_measurement(self):
+        ctx = self.context()
+        self.client.complete.side_effect = [
+            receipt({"case_0": "description"}),
+            receipt({"case_0": "description"}),
+            receipt({"source": 'def variant(case): return case["input"]'}),
+        ]
+        with self.assertRaisesRegex(Rejected, "distinct"):
+            ctx.pair([probe(["z"], 1)])
+        self.assertEqual(self.client.complete.call_count, 3)
+
+    def test_malformed_trial_list_preserves_only_a_valid_nomination(self):
+        project = evolution.Project.read(self.seed())
+        self.client.complete.return_value = receipt(
+            {
+                "compare": "candidate_0",
+                "trials": "incomplete",
+                "hypothesis": "bad input",
+                "requirement": "",
+            }
+        )
+        decision = investigate(
+            self.client, "model", self.root, project, PROGRAM,
+            checks.measure("image", PROGRAM, project.suite.development),
+            [], {"candidate_0": Alternative(GOOD, "edit", True, ("case-000", "case-001"))},
+        )
+        self.assertEqual(
+            decision,
+            {"compared": "candidate_0", "trials": {}, "public_gains": ["case-000"], "public_losses": []},
         )
