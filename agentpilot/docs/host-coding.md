@@ -125,6 +125,9 @@ agentpilot project prepare \
   For generated development inputs, the host keeps the first occurrence
   of each distinct JSON value before pairing. At least two distinct inputs
   must remain. Duplicate inputs in a supplied adapter still fail validation.
+  If an unresolved choice changes the answer on a legal input, the
+  proposer can ask a precise question in `evaluation/clarification.json`.
+  Preparation then stops before scoring. Clarify the goal before retrying.
   Before a generated adapter defines the interface for later
   calls, an independent request uses only the original goal to identify explicit
   top-level JSON types and quotes the relevant passages. If a type lacks a
@@ -177,19 +180,22 @@ agentpilot project prepare \
   never changes a supplied adapter or its controls.
   An independent check compares development results against the
   goal. A disputed answer requires an independent computation before the
-  grader can change.
+  grader can change. If the objection and both implementations give three
+  different answers, the same independent reconstruction, disproof and
+  fresh-input challenge used for control conflicts apply here too. The
+  reconstruction must still pass the frozen private comparisons.
   Unresolved disagreements stop the handoff. Comparison inputs are then generated
   separately and withheld from the initial program and worker. Check the contract
   and coverage yourself. Different calls to one model can share blind spots.
-* Generation from a goal can make up to 32 preparation calls. Three of these
-  calls are available only for a three-way control conflict and one for
+* Generation from a goal can make up to 37 preparation calls. Each of the two
+  three-way conflict checks can use three calls. One call is reserved for
   repairing invalid public examples on the final draft. Adapter, control,
   comparison, fallback transformation, program and up to two independent reference generators each allow
   three attempts. All adapter drafts share the interface review and optional
   type clarification. A completed but unreadable interface review allows one
   new request from the goal alone. Allow one structural repair, one public challenge to
   the input check and two development
-  review calls. Supplied files skip their generation steps. Supplying only
+  review calls with one format retry each. Supplied files skip their generation steps. Supplying only
   a program adds one call to extract the interface hint. The runner has its
   own calls and receipts.
 * Omit `--execute --rounds 1` to stop at the smoke-tested handoff. When authorized,
@@ -272,6 +278,7 @@ and validates the results before changing a suite or a program.
 | Decision | Structured request | Host responsibility |
 | --- | --- | --- |
 | Find accidental patterns in generated tasks | Optional `generate(seed)` returning a dimension and an unlabeled input | Run a bounded experiment, exclude protected inputs and check the input domain. |
+| Challenge coverage with a weaker solution | Optional `shortcut` implementing `solve(data)` | Check it against public labels and show where it diverges on new trials. |
 | Find a counterexample | `trials`, `simulate`, optional `compare` | Resolve the named edit, isolate execution and compare observed outputs. |
 | Challenge a shared answer | Optional `invariant` source | Run a separate check on public input and result pairs and return the reported violations. |
 | Test a new behavior or plausible shortcut | `add_tasks` with public probes | Verify targets, check which behavior the probes expose and create independent pairs. |
@@ -293,6 +300,12 @@ and worker. The host selects one short input per dimension within a 4,096
 character budget and excludes controls and both scored splits. No dimensions,
 predictions or verdicts accompany these inputs. They cannot earn policy credit.
 
+With `continue_program_rsi`, the proposer can name public trials to
+investigate in the next batch. After a verified revision the host can point
+to changed development cases. The worker receives a passage from the goal
+and public inputs or development IDs in `research_focus`. The host filters
+out protected inputs and withholds trial predictions and private comparisons.
+
 In each review a blind simulation can expose disagreements on these inputs
 even without hand-written trials. Up to six contrasts appear in
 `coverage_trials`, with one compact example per dimension and type of
@@ -306,6 +319,12 @@ development inputs and public progress. It predicts results before seeing the
 answers. For example, two different inputs may have the same required output.
 The host runs the program and grader separately and flags disagreements with
 predicted equalities. These are hypotheses. A prediction can itself be wrong.
+
+To test whether the current suite would reward a plausible mistake, the
+proposer can write a deliberately incomplete `solve(data)`. If it still
+passes development, the host shows discrepancies on public trials and
+can use it to test proposed additions. Its answers cannot set targets and
+the implementation never enters the program archive.
 
 The proposer can also supply a short `violation(pair)` function or leave
 `invariant` empty. The function receives one `[input, output]` pair at a time
@@ -423,22 +442,15 @@ the original goal, an optional verbatim clause and
 unlabeled public examples. If the proposer paraphrases a clause during a repair,
 another call may locate the relevant passage. Only a direct substring of the
 original goal can be highlighted. A disagreement on private cases rejects the draft.
-For changes to public answers, a separate request receives only the original
-goal and anonymous alternatives for each input. A generated contract can
-repeat the disputed assumption. The proposer tries to disprove both outputs
-and gives a checkable calculation for each case, including incidental changes
-to older cases. Ambiguity rejects the revision. If a hand calculation instead
-selects an older answer, one further request sees only the goal and the
-unlabeled disputed inputs. The same independent checker used for control
-disputes can reconstruct the complete result or prove a necessary property.
-Its citation must match a contiguous passage of the goal. Both this check
-and terminal reference review preserve literal quotes in the goal. If a
-citation has no exact match, they can remove a single matching pair of
-quotation marks and check the enclosed text verbatim. To resolve the
-conflict the property must refute every disputed old
-answer, flag no revised public answer and repeat in reverse order. Otherwise
-the correction is rejected. The two independent executions and private
-verification remain mandatory.
+For changes to public answers, a fresh request receives only the original
+goal and the inputs whose answers would change. This includes incidental
+changes to older cases. The proposer may abstain or cite the goal and write
+`derive(data)` to compute a complete answer from scratch. It sees neither
+implementation nor any proposed answer. The host checks this calculation
+against all revised development answers and frozen positive controls, in
+both orders. Abstention, an ungrounded explanation or a mismatch rejects
+the revision. The independent executions and private verification remain
+mandatory.
 Checks run in the same isolated Docker environment. The worker
 never receives the grader, control implementations or private comparison rows.
 Different model calls can still share a mistake or reject a valid correction.
@@ -680,7 +692,11 @@ ordinary ranking throughout.
 5. The pooled one-sided exact paired sign test must also meet 0.05.
    `gains` reports raw wins per workload. For the test, all variants
    produced by `vary` from the same public input count as at most one win
-   across both workloads. `support` reports the resulting count. The
+   across both workloads. Extra samples conditioned on public contrasts
+   without an identifiable parent share one possible win, and receive none
+   if a traced variant already earned credit. Their origin is recorded as
+   `public_contrasts`. `public_support` reports the combined credit for
+   public derivatives. `support` includes independent gains as well. The
    `origins` map in `confirmation/cases.json` links transformed input digests
    to their public source digests. Any regression still blocks publication.
    With no losses this takes at least five supporting wins.
@@ -708,8 +724,8 @@ generator with up to two repairs, an input check with optional type clarificatio
 and a blind simulation per review when coverage inputs are available. The
 generator and its public inputs are recorded in `coverage/`. Each independent
 interface review can redraft an unreadable response once. A reproduced
-correction request can add one reconsideration. A contrary hand calculation
-can add one executable property check. Allow for an optional candidate
+correction request can add one reconsideration. Changed public answers require
+one blind executable calculation. Allow for an optional candidate
 comparison generator and an optional generator with up to two repairs
 when searching against a simulation, including a nominated edit challenge,
 comparison retries, an input transformation with up to two repairs, a probe restatement when
