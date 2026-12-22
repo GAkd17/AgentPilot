@@ -602,17 +602,14 @@ class TinyFishSearchProvider(WebSearchProvider):
             params["include_domains"] = include
         elif exclude and len(exclude) <= TINYFISH_MAX_DOMAIN_FILTER_CHARS:
             params["exclude_domains"] = exclude
-        try:
-            data = await _get_json(
-                self.endpoint,
-                params=params,
-                headers={"X-API-Key": self.api_key, "X-TF-Client-Name": "openspace"},
-                abort_event=abort_event,
-                allow_redirects=False,
-            )
-        except WebSearchProviderError as exc:
-            # Error bodies are logged; a custom endpoint could echo the key.
-            raise WebSearchProviderError(str(exc).replace(self.api_key, "[redacted]")) from None
+        data = await _get_json(
+            self.endpoint,
+            params=params,
+            headers={"X-API-Key": self.api_key, "X-TF-Client-Name": "openspace"},
+            abort_event=abort_event,
+            allow_redirects=False,
+            redact=self.api_key,
+        )
         items = data.get("results") if isinstance(data, Mapping) else None
         if not isinstance(items, list):
             raise WebSearchProviderError("TinyFish returned no results list")
@@ -838,6 +835,7 @@ async def _request_text(
     json_payload: Mapping[str, Any] | None = None,
     abort_event: asyncio.Event | None = None,
     allow_redirects: bool = True,
+    redact: str | None = None,
 ) -> tuple[str, str | None]:
     timeout = aiohttp.ClientTimeout(total=SEARCH_TIMEOUT_SECONDS)
     async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -867,8 +865,10 @@ async def _request_text(
                 raise WebSearchProviderError(f"HTTP {response.status} from {url}: redirect not followed")
             body = await response.text()
             if response.status >= 400:
+                # Error bodies are logged; redact before cutting so no key prefix survives.
+                shown = body.replace(redact, "[redacted]") if redact else body
                 raise WebSearchProviderError(
-                    f"HTTP {response.status} from {url}: {body[:500]}"
+                    f"HTTP {response.status} from {url}: {shown[:500]}"
                 )
             return body, response.headers.get("content-type")
 
@@ -880,6 +880,7 @@ async def _get_json(
     headers: Mapping[str, str] | None = None,
     abort_event: asyncio.Event | None = None,
     allow_redirects: bool = True,
+    redact: str | None = None,
 ) -> Any:
     body, _content_type = await _request_text(
         "GET",
@@ -888,6 +889,7 @@ async def _get_json(
         headers=headers,
         abort_event=abort_event,
         allow_redirects=allow_redirects,
+        redact=redact,
     )
     return json.loads(body)
 
