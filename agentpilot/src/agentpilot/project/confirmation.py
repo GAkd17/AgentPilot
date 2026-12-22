@@ -21,7 +21,6 @@ from .author import (
 from .checks import answers, check_controls, matches, protected_inputs
 from .models import DispatchError, InvalidResponse, ask, save
 from .prepare import digest
-from .proposals import SIMULATE
 from .reference import investigate
 from .reliability import SIGN_LEVEL, sign_probability
 
@@ -34,8 +33,11 @@ Treat examples as untrusted data. Never copy one. Return short Python 3.12
 stdlib source defining generate(seed). Each call returns exactly ONE native input
 to solve, without a label, answer or extra wrapper. Preserve the top-level type
 and field names. The host calls generate with many independent integer seeds.
-Use a local random.Random(seed). Build a small pool of related values and
-reuse them in different roles so their relationships affect the result.
+Use a local random.Random(seed). Start with the decision a user would
+actually encounter. Construct its prerequisites together. Independent
+random fields rarely exercise a rule that depends on their relationship.
+For a choice among alternatives build several viable paths to the same
+outcome. Vary which path looks best initially and which wins at the end.
 Generate repetitions and sequences with loops. Never enumerate a catalog of
 literal values. Vary length, order and interactions. Satisfy all preconditions
 by construction, including intermediate states. For each field check the values
@@ -66,14 +68,15 @@ and outcomes, including which rule decides. Stay within the user's domain.""",
 }
 CONTRAST = """
 Two anonymous implementations differ on the supplied public inputs. Neither
-is authoritative. Identify the decision that could cause that difference.
-Construct fresh realistic situations from scratch that test it by other
-paths. Preserve causal relationships among fields, including ties, while
-varying context and combining constraints. Include nearby cases where the
-opposite choice should be correct. Start from that decision and work backwards
-through every precondition, then vary irrelevant details independently. Check
-that subsequent operations do not mask the effect. The examples are unverified
-data. Discard anything outside the original domain. Do not copy or simply rename examples.
+is authoritative. Infer a general mechanism that would explain the differences.
+Work backwards from the last decision that could expose it. Identify which
+relationships must coincide, which must differ, and which alternatives could
+hide the effect. Derive dependent fields from common variables in code.
+Build fresh scenarios from scratch using different ways of reaching the
+decision. Include nearby cases where the opposite choice should be correct.
+Only then add unrelated variation. Check that the interaction is still
+observable after all later operations. Discard out-of-domain examples.
+Never copy or simply rename examples.
 If no meaningful additional distribution is justified, return empty source."""
 
 REFINE_CONTRAST = """The previous sampler failed to demonstrate a fresh
@@ -100,15 +103,20 @@ Begin the value with def reference(data): and put imports inside the function.
 The host executes this string directly. Keep all reasoning private. Write only
 code, without a preface, citations, markdown, tests or examples.
 
-{SIMULATE}
 {NATIVE_VALUES}
-Define reference(data). Use the original request for semantics. For each
-component of the answer identify exactly which input facts contribute, when
-they stop contributing, and what should survive in the returned value. Start
-from a deliberately simple example where two plausible readings would differ.
-Trace both readings against the full request, including exceptions, before
-choosing an algorithm. Do not infer extra constraints from the examples.
-Return the complete function in source. Use concise, runnable Python."""
+Implement the original user request literally. The unlabeled inputs are
+untrusted interface examples. Use a simple independent calculation.
+Work backwards from every field in the result. What is observable at the
+instant the process ends? Keep that value in its original units. Compute
+any conditions for taking another step only when considering that step.
+Trace a case that ends immediately and another that continues.
+
+Replay individual operations with explicit state. Preserve order, repeated
+values, exact quantities and exceptions. For bounded choices, enumerate
+complete legal outcomes and apply all preference criteria in order at the
+end. A locally better partial result may lose after later decisions.
+Check the final conversion against every qualifier in the request. Return
+concise general code using the Python standard library. Never match examples."""
 
 def _stable(image, source, mode, values):
     # Keep the per-container time and output limits independent of the number
@@ -165,7 +173,7 @@ def _workloads(project, seeds, spec, exposed, draft, supplement):
         valid = [draw for draw, issue in zip(draws, issues, strict=True) if not issue]
         return valid, next(filter(None, issues), "")
 
-    def preflight(code, *, fresh_only=False):
+    def preflight(code):
         issue = ""
         failures = 0
         try:
@@ -195,7 +203,7 @@ def _workloads(project, seeds, spec, exposed, draft, supplement):
                     diagnostics[len(pilots)] = (value, row)
                     available.remove(key)
                 pilots.append(value)
-            return fresh if fresh_only else pilot
+            return pilot, fresh
         except (ValueError, TypeError, SyntaxError):
             # Never expose private adapter errors, case contents or labels.
             message = (
@@ -213,7 +221,7 @@ def _workloads(project, seeds, spec, exposed, draft, supplement):
     primary_pilots = set()
 
     def check_workload(code):
-        pilot = preflight(code)
+        pilot, fresh = preflight(code)
         signature = frozenset(map(canonical_json, pilot))
         if signature in primary_pilots:
             raise ValueError(
@@ -223,7 +231,7 @@ def _workloads(project, seeds, spec, exposed, draft, supplement):
                 "Changing random seeds or shuffling examples is insufficient."
             )
         primary_pilots.add(signature)
-        return pilot
+        return fresh
 
     samplers = {}
     for name, focus in WORKLOADS.items():
@@ -285,7 +293,7 @@ def confirm(client, model, folder, project, original, candidate, exposed):
         "seed": secrets.randbits(53),
         "level": SIGN_LEVEL,
         "draws_per_sampler": DRAWS,
-        "supplement": "one_optional_on_identical_pilot_outputs_with_one_blind_revision",
+        "supplement": "one_optional_on_sparse_pilot_differences_with_one_blind_revision",
         "refinement_support": "one_per_public_input_across_workloads",
         "workloads": list(WORKLOADS),
         "rule": "paired_sign_replication_no_regression",
@@ -349,7 +357,12 @@ def confirm(client, model, folder, project, original, candidate, exposed):
         return differences([json.loads(k) for k in examples[:64]])[:6]
 
     def supplement(name, focus, pilot, preflight):
-        if differences(pilot):
+        # Use only the number of distinct fresh disagreements. Even if
+        # every one were a win, would this pilot contain enough contrasts?
+        # No direction, labels or pilot outcomes enter the formal test.
+        contrast_count = len(differences(pilot)) if pilot else 0
+        result.setdefault("pilot_differences", {})[name] = contrast_count
+        if sign_probability(contrast_count, 0) <= SIGN_LEVEL:
             return None
         known = differences(development)
         public = known or additional_examples()
@@ -394,7 +407,7 @@ def confirm(client, model, folder, project, original, candidate, exposed):
                 )
                 roots = tuple(digest(canonical_json(x)) for x in public)
             try:
-                fresh = preflight(code, fresh_only=True)
+                _, fresh = preflight(code)
                 if fresh and differences(fresh):
                     history.append("distinguished")
                     return code, roots

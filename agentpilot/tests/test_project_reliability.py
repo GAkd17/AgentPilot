@@ -168,7 +168,8 @@ class ConfirmationTests(unittest.TestCase):
                 receipt({"source": "def generate(seed): return " + a}),
                 receipt({"source": "def generate(seed): return " + b}),
                 receipt({"source": oracle}),
-                receipt({"source": reconstruction or oracle}),
+                *(reconstruction if isinstance(reconstruction, tuple)
+                  else (receipt({"source": reconstruction or oracle}),)),
             ]
         )
 
@@ -260,7 +261,33 @@ class ConfirmationTests(unittest.TestCase):
         )
         self.assertEqual(result["reason"], "insufficient_fresh_cases")
         self.assertEqual(result["sizes"], {"ordinary": 0, "stress": 1})
-        self.assertEqual(self.client.complete.call_count, 3)
+        self.assertEqual(result["pilot_differences"], {"ordinary": 0, "stress": 1})
+        self.assertEqual(self.client.complete.call_count, 5)
+
+    def test_one_fresh_pilot_difference_can_request_blind_coverage_but_never_count(self):
+        result = self.compare(
+            "['rare'] * 2 if seed < 16 else ['normal'+str(seed)]",
+            "['stress'+str(seed)] * 2",
+            supplement="def generate(seed): return ['extra'+str(seed)] * 3",
+        )
+        self.assertEqual(result["pilot_differences"], {"ordinary": 1, "stress": 16})
+        self.assertEqual(result["supplemented"], ["ordinary"])
+        self.assertEqual(result["outcome"], "confirmed")
+        self.assertEqual(result["support"], 2 * confirmation.DRAWS)
+        requests = [json.loads(c.args[0].prompt) for c in self.client.complete.call_args_list]
+        self.assertNotIn("rare", str(requests))
+        self.assertEqual(requests[2]["public_differences"], [["one", "one"]])
+
+    def test_supplement_keeps_original_workload_and_its_regression_veto(self):
+        result = self.compare(
+            "['rare'] * 2 if seed < 16 else ['exception']",
+            "['stress'+str(seed)] * 2",
+            supplement="def generate(seed): return ['extra'+str(seed)] * 3",
+            candidate="def solve(data): return 0 if data == ['exception'] else len(set(data))",
+        )
+        self.assertEqual(result["supplemented"], ["ordinary"])
+        self.assertEqual(result["reason"], "observed_regression")
+        self.assertEqual(result["regressions"], 1)
 
     def test_control_comparison_and_trial_reuse_is_excluded(self):
         for i, value in enumerate((["x", "x"], ["private"], ["trial", "trial"])):
@@ -426,6 +453,7 @@ class ConfirmationTests(unittest.TestCase):
         self.client.complete.side_effect = [
             receipt(COMPATIBLE),
             receipt({"source": "def generate(seed): return ['pilot' if seed < 16 else str(seed)] * 2"}),
+            receipt({"source": ""}),  # One distinct pilot. Decline the supplement.
             receipt({"source": "def generate(seed): return ['v'+str(seed)] * 3"}),
             receipt({"source": broken}),
             receipt({"source": REFERENCE}),
@@ -434,6 +462,7 @@ class ConfirmationTests(unittest.TestCase):
             self.client, "model", self.root / "preflight", self.project, PROGRAM, GOOD, set()
         )
         self.assertEqual(result["outcome"], "confirmed")
+        self.assertEqual(result["contrasts"], {"ordinary": ["declined"]})
         repair = json.loads(self.client.complete.call_args.args[0].prompt)
         self.assertIn("interface check", repair["preparation_error"])
         self.assertNotIn("pilot", str(repair))
@@ -809,6 +838,30 @@ class ConfirmationTests(unittest.TestCase):
         self.assertEqual(self.client.complete.call_count, 5)
         self.assertEqual(result["reason"], "insufficient_support")
 
+    def test_truncated_reconstruction_gets_one_blind_format_recovery(self):
+        result = self.compare(
+            "['z',str(seed)] * 2", "['y'+str(seed)] * 2",
+            oracle="def reference(data): return 42 if 'z' in data else len(set(data))",
+            reconstruction=(receipt({}, raw_finish_reason="length"), receipt({"source": REFERENCE})),
+            assessment={"witness": "case_0"}, blind_prediction="2",
+        )
+        self.assertEqual(result["reference"]["status"], "replaced")
+        self.assertTrue(result["reference"]["invalid_response"])
+        self.assertEqual(result["outcome"], "confirmed")
+        calls = self.client.complete.call_args_list
+        self.assertEqual(calls[4].args[0].prompt, calls[5].args[0].prompt)
+        self.assertNotEqual(calls[4].args[0].system, calls[5].args[0].system)
+
+    def test_two_truncations_cannot_replace_the_oracle(self):
+        result = self.compare(
+            "['z',str(seed)] * 2", "['y'+str(seed)] * 2",
+            oracle="def reference(data): return 42 if 'z' in data else len(set(data))",
+            reconstruction=(receipt({}, raw_finish_reason="length"),) * 2,
+        )
+        self.assertEqual(result["reference"]["status"], "invalid_reconstruction")
+        self.assertEqual(result["outcome"], "held")
+        self.assertEqual(self.client.complete.call_count, 6)
+
     def test_inconclusive_prediction_can_use_an_independent_executable_check(self):
         result = self.compare(
             "['z',str(seed)] * 2", "['y'+str(seed)] * 2",
@@ -904,7 +957,10 @@ class ConfirmationTests(unittest.TestCase):
         )
         self.assertEqual(result["reference"]["pilots"], 0)
         self.assertEqual(result["reference"]["status"], "unchallenged")
-        self.assertEqual(self.client.complete.call_count, 4)
+        self.assertEqual(result["pilot_differences"], {"ordinary": 0, "stress": 0})
+        prompts = [json.loads(c.args[0].prompt) for c in self.client.complete.call_args_list]
+        self.assertEqual([p["public_differences"] for p in prompts if "public_differences" in p],
+                         [[["one", "one"]]] * 2)
         self.assertEqual(result["outcome"], "confirmed")
 
     def test_formal_conflict_never_reopens_reference_selection(self):

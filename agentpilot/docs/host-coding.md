@@ -565,9 +565,12 @@ ordinary ranking throughout.
    primary samplers produce the same set of valid pilot inputs, even in
    different orders, ask for a different construction within the existing
    draft limit. Persistent duplication blocks confirmation. Different pilot
-   sets alone cannot establish semantic diversity. When both programs
-   behave identically on a pilot, the host can share the unlabeled public
-   inputs where they differ with a supplemental sampler request. If the
+   sets alone cannot establish semantic diversity. The host counts
+   differences between programs on distinct fresh pilots, without looking
+   at who wins. See `pilot_differences`. If even unanimous wins on that
+   many inputs would fall short of the sign test, the host can request
+   a supplemental sampler using only unlabeled public differences. This
+   is a sampling decision. Pilots never contribute evidence. If the
    development results tie on every input, the host also checks up to 64
    previously exposed public inputs and can share up to six differences.
    It filters out controls and comparison cases first. This call sees neither
@@ -601,9 +604,11 @@ ordinary ranking throughout.
 
    Before scoring, check whether this reference and the active grader
    disagree on distinct, previously unseen pilot inputs. On a conflict the
-   outer proposer gets one attempt to reconstruct a solution from the goal,
-   the top-level types and up to eight unlabeled pilot inputs. It receives
-   no source code or answers. Check the reconstruction on controls and
+   outer proposer reconstructs a solution from the goal, the top-level types
+   and up to eight unlabeled pilot inputs. It receives no source code or
+   answers. If a billed response is truncated or malformed, allow one
+   compact response using exactly the same input. A failed execution or a
+   control disagreement cannot trigger this retry. Check the reconstruction on controls and
    run it on pilots in both orders. A proposed replacement must preserve
    every previously uncontested pilot result.
 
@@ -698,7 +703,8 @@ check with optional clarification and one possible input predicate repair,
 two sampler drafts and one executable
 reference. Each primary draft allows up to three attempts before measurement.
 Each workload can add one supplemental sampler request and one revision.
-A pilot conflict can add one blind reconstruction, one executable check,
+A pilot conflict can add one blind reconstruction with one optional format
+recovery, one executable check,
 one further derivation for a shared error, one request for a distinguishing
 example and one separate prediction for a shared error or selected pilot.
 Agreement between the active grader and the independent reference
