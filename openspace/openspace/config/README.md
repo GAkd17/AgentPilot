@@ -279,7 +279,8 @@ Set `web.search.provider_order` to `["tinyfish"]` or set
 search queries to [TinyFish](https://docs.tinyfish.ai/tinysearch/api/search).
 Add `duckduckgo` after `tinyfish` to retry there on errors. Domain filters are
 sent to TinyFish when they fit its 1,000-character limit and are also applied
-locally to the returned links. Results default to US/English.
+locally to the returned links. A longer allow-list is applied locally only,
+so it can return fewer results. Results default to US/English.
 
 ### Security config (`config_security.json`)
 

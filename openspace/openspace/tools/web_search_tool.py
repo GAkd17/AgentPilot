@@ -602,13 +602,17 @@ class TinyFishSearchProvider(WebSearchProvider):
             params["include_domains"] = include
         elif exclude and len(exclude) <= TINYFISH_MAX_DOMAIN_FILTER_CHARS:
             params["exclude_domains"] = exclude
-        data = await _get_json(
-            self.endpoint,
-            params=params,
-            headers={"X-API-Key": self.api_key, "X-TF-Client-Name": "openspace"},
-            abort_event=abort_event,
-            allow_redirects=False,
-        )
+        try:
+            data = await _get_json(
+                self.endpoint,
+                params=params,
+                headers={"X-API-Key": self.api_key, "X-TF-Client-Name": "openspace"},
+                abort_event=abort_event,
+                allow_redirects=False,
+            )
+        except WebSearchProviderError as exc:
+            # Error bodies are logged; a custom endpoint could echo the key.
+            raise WebSearchProviderError(str(exc).replace(self.api_key, "[redacted]")) from None
         items = data.get("results") if isinstance(data, Mapping) else None
         if not isinstance(items, list):
             raise WebSearchProviderError("TinyFish returned no results list")
@@ -633,7 +637,7 @@ class TinyFishSearchProvider(WebSearchProvider):
 def _tinyfish_snippet(value: Any) -> str | None:
     snippet = value.strip() if isinstance(value, str) else ""
     if len(snippet) > KEENABLE_SNIPPET_MAX_CHARS:
-        snippet = snippet[:KEENABLE_SNIPPET_MAX_CHARS] + "…"
+        snippet = snippet[:KEENABLE_SNIPPET_MAX_CHARS - 1] + "…"
     return snippet or None
 
 
