@@ -203,9 +203,24 @@ def _workloads(project, seeds, spec, exposed, draft, supplement):
                 raise _PilotGradingError(message, failures, len(pilot)) from None
             raise ValueError(message) from None
 
+    primary_pilots = set()
+
+    def check_workload(code):
+        pilot = preflight(code)
+        signature = frozenset(map(canonical_json, pilot))
+        if signature in primary_pilots:
+            raise ValueError(
+                "This sampler reproduced the same set of valid pilot inputs as "
+                "another workload. Identify a different failure mechanism from "
+                "the goal and design a new distribution around its prerequisites. "
+                "Changing random seeds or shuffling examples is insufficient."
+            )
+        primary_pilots.add(signature)
+        return pilot
+
     samplers = {}
     for name, focus in WORKLOADS.items():
-        code, pilot = draft(name, SAMPLER + focus, preflight)
+        code, pilot = draft(name, SAMPLER + focus, check_workload)
         samplers[name] = [(code, ())]
         extra = supplement(name, focus, pilot, preflight)
         if extra:

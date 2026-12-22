@@ -465,7 +465,11 @@ ordinary ranking throughout.
    ordinary usage and one for challenging interactions. Neither sees programs,
    scores or previous tests. Pilot each on 16 seeds. If invalid draws leave
    a single repeated fallback or no valid input, request a repair before
-   scoring. The repair can cite the failed input requirement. When both programs
+   scoring. The repair can cite the failed input requirement. If the two
+   primary samplers produce the same set of valid pilot inputs, even in
+   different orders, ask for a different construction within the existing
+   draft limit. Persistent duplication blocks confirmation. Different pilot
+   sets alone cannot establish semantic diversity. When both programs
    behave identically on a pilot, the host can share the unlabeled public
    inputs where they differ with a supplemental sampler request. If the
    development results tie on every input, the host also checks up to 64

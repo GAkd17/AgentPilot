@@ -513,10 +513,40 @@ class ConfirmationTests(unittest.TestCase):
         self.assertEqual(result["reason"], "insufficient_fresh_cases")
         self.assertEqual(result["outcome"], "held")
 
+    def test_duplicate_primary_pilot_is_repaired_without_disclosing_inputs(self):
+        self.client.complete.side_effect = [
+            receipt(COMPATIBLE),
+            receipt({"source": "def generate(seed): return ['a'+str(seed)] * 2"}),
+            receipt({"source": "def generate(seed): return ['a'+str(15-seed)] * 2"}),
+            receipt({"source": "def generate(seed): return ['b'+str(seed)] * 3"}),
+            receipt({"source": REFERENCE}),
+        ]
+        result = confirmation.confirm(
+            self.client, "model", self.root / "confirmation", self.project, PROGRAM, GOOD, set()
+        )
+        self.assertEqual(result["outcome"], "confirmed")
+        self.assertEqual(result["reference"]["pilots"], 32)
+        self.assertEqual(result["support"], 2 * confirmation.DRAWS)
+        request = json.loads(self.client.complete.call_args_list[3].args[0].prompt)
+        self.assertIn("different failure mechanism", request["preparation_error"])
+        self.assertEqual(set(request), {"goal", "contract", "preparation_error", "previous_source"})
+        self.assertNotIn("a15", json.dumps(request))
+
+    def test_duplicate_primary_workloads_cannot_claim_replication(self):
+        duplicate = receipt({"source": "def generate(seed): return [str(seed)] * 2"})
+        self.client.complete.side_effect = [receipt(COMPATIBLE), *([duplicate] * 4)]
+        result = confirmation.confirm(
+            self.client, "model", self.root / "confirmation", self.project, PROGRAM, GOOD, set()
+        )
+        self.assertEqual(result["outcome"], "held")
+        self.assertEqual(result["reason"], "invalid_challenges")
+        self.assertEqual(self.client.complete.call_count, 5)
+        self.assertFalse((self.root / "confirmation/cases.json").exists())
+
     def test_a_small_gain_and_a_gain_on_one_workload_are_unconfirmed(self):
         result = self.compare(
             "['pilot' if seed < 16 else 'a'] * 2",
-            "['pilot' if seed < 16 else 'b'] * 2",
+            "['second' if seed < 16 else 'b'] * 2",
         )
         self.assertEqual(result["p"], 0.25)
         self.assertEqual(result["reason"], "insufficient_support")
