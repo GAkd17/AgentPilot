@@ -803,7 +803,40 @@ class EvolutionTests(unittest.TestCase):
             self.assertEqual(prompt["independent_specification"], REFERENCE)
             self.assertNotIn("private", str(prompt))
 
-    def test_partial_execution_and_local_disputes_cannot_trigger_global_retraction(self):
+    def test_local_withdrawal_requires_every_disputed_input_and_an_exact_recalculation(self):
+        adapter = ADAPTER.replace('["empty", [], ["private"]]', '["other", ["a", "b"], ["private"]]')
+        project = evolution.Project.read(self.seed(GOOD, adapter))
+        ids = ("case-000", "case-001")
+        for i, (selected, source, clear) in enumerate((
+            (ids, GOOD, True), (ids, "def solve(data): return 1", False),
+            (ids, "def solve(data): return len(set(data)) if data else 9", False),
+            (ids[:1], GOOD, False),
+        )):
+            folder = self.root / f"local-{i}"
+            folder.mkdir()
+            self.client.complete.side_effect = [
+                plan("repair_evaluator", *selected, trust="hold " + " ".join(ids)),
+                receipt({"source": REFERENCE}),
+                receipt({
+                    "trust": "use", "requirement": "unique words",
+                    "finding": "Duplicates count only once.", "source": source,
+                }),
+            ]
+            decision, revision = evolution._review(
+                project, GOOD, self.client, "model", "both", folder, [], False, set(), {}
+            )
+            self.assertIsNone(revision)
+            self.assertEqual(decision["status"], "rejected")
+            self.assertEqual(decision["trust"], "use" if clear else "hold")
+            self.assertEqual(decision["disputed"], () if clear else ids)
+            self.assertEqual(decision.get("prior_disputed"), ids if clear else None)
+            self.assertEqual((folder / "reconsider.json").exists(), selected == ids)
+            if selected == ids:
+                prompt = json.loads(self.client.complete.call_args.args[0].prompt)
+                self.assertEqual(set(prompt), {"goal", "concern", "inputs"})
+                self.assertNotIn("private", str(prompt))
+
+    def test_partial_execution_and_uncovered_disputes_cannot_trigger_retraction(self):
         for i, (disputed, code) in enumerate((
             ((), "def reference(x): return 1 / 0 if len(x) == 3 else len(set(x))"),
             (("case-000",), REFERENCE),

@@ -29,13 +29,14 @@ from .checks import (
 )
 from .coverage import anonymous_contrast, compare
 from .models import DispatchError, ask, save
-from .properties import reconstruct
+from .properties import calculation_matches, grounded_requirement, reconstruct
 from .proposals import (
     ADJUDICATE,
     CONFIRM,
     MUTANT,
     PAIR,
     RECONSIDER,
+    RECONSIDER_LOCAL,
     REGRESSION,
     REVIEW,
     SIMULATE,
@@ -347,7 +348,9 @@ class Calibration:
             reproduced &= all("answer" in row for row in rows)
         if not reproduced:
             raise Rejected("Independent execution could not verify every public target.")
-        if proposal.explicit_global_hold and proposal.audit:
+        # A local objection can be withdrawn only after the audit covered
+        # every named development input. Invalid IDs never qualify as global.
+        if proposal.audit and (proposal.explicit_global_hold or proposal.disputed):
             self.withdrawal = self.reconsider(proposal, examples, observed, source)
         raise Rejected("Independent execution reproduced the public targets.")
 
@@ -356,8 +359,10 @@ class Calibration:
         protected = protected_inputs(self.suite, self.controls)
         if any(canonical_json(x) in protected for x in examples):
             return ""
-        cases = {f"case_{i}": x for i, x in enumerate(examples)}
         try:
+            if proposal.disputed:
+                return self._reconsider_local(proposal, examples, observed)
+            cases = {f"case_{i}": x for i, x in enumerate(examples)}
             response, _ = ask(
                 self.client, self.model, self.folder / "reconsider.json", RECONSIDER,
                 {
@@ -380,6 +385,32 @@ class Calibration:
             raise
         except (TypeError, ValueError):
             pass
+        return ""
+
+    def _reconsider_local(self, proposal, examples, observed):
+        """Check the full objection without sharing an implementation or controls."""
+        audited = {canonical_json(x) for x in examples}
+        covered = {
+            case.task_id for case in self.suite.development
+            if canonical_json(json.loads(case.specification)["input"]) in audited
+        }
+        if not covered.issuperset(proposal.disputed):
+            return ""
+        response, _ = ask(
+            self.client, self.model, self.folder / "reconsider.json", RECONSIDER_LOCAL,
+            {"goal": self.suite.goal, "concern": proposal.reason, "inputs": examples},
+            ("trust", "requirement", "finding", "source"),
+        )
+        if (
+            response["trust"].strip().lower() != "use"
+            or not grounded_requirement(self.suite.goal, response)
+            or not response["source"].strip()
+        ):
+            return ""
+        checks = [(x, row["answer"]) for x, row in zip(examples, observed, strict=True)]
+        checks.extend((x, y) for x, y, _ in self.controls)
+        if calculation_matches(self.image, response["source"], checks):
+            return response["finding"].strip()
         return ""
 
     def review_corrections(self, updated):

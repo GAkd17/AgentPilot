@@ -419,6 +419,8 @@ def _review(
         if context.unresolved:
             decision["unresolved"] = context.unresolved
         if context.withdrawal:
+            if decision.get("disputed"):
+                decision.update(prior_disputed=decision["disputed"], disputed=())
             decision.update(trust="use", prior_trust="hold", withdrawal=context.withdrawal)
         return decision | {"status": "rejected", "feedback": str(exc)}, None
     except (ValueError, SyntaxError, TypeError) as exc:

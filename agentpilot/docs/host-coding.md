@@ -506,15 +506,20 @@ hold. See `preserve_trust` on rejected requests. An invalid trust declaration
 still triggers a global hold. The host uses measured differences to select a
 working seed without asking a model to vote on the two programs.
 
-When the proposer explicitly requests a global hold and an audit by public
-input ID, a complete independent reproduction of every questioned answer
-allows one reconsideration. The proposer receives its concern, the original
-goal, the independent implementation and the public inputs. To withdraw it
-must choose `use`, cite a passage
-from the goal, explain the error and independently reproduce every answer.
+An explicit global hold or a local hold with every disputed input covered
+by the requested public audit allows one reconsideration after independent
+execution reproduces every audited answer. The proposer receives its concern,
+the original goal and the public inputs. For a global hold it can inspect
+the independent implementation and must give each answer. For a local
+hold it writes a fresh calculation without seeing either implementation.
+This must reproduce every audited answer and frozen positive control in
+both orders. In either case, withdrawal requires an explicit `use` decision,
+a passage from the goal and an explanation of the error.
 The rejected correction remains rejected. The host records `prior_trust`
-and `withdrawal`. Incomplete execution, an invalid ID or a localized hold
-cannot use this path. Publication still requires fresh confirmation.
+and `withdrawal`. For a local hold it also records `prior_disputed` before
+clearing the named objections together. Incomplete execution, an invalid
+ID, a partial audit or a protected input prevents withdrawal. Publication
+still requires fresh confirmation.
 
 **Learning.** Newly prepared generated evaluations and open-mode versions
 record `screen_feedback` in their snapshots. The host reruns each parent and

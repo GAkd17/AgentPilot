@@ -75,15 +75,19 @@ def reconstruct(client, model, path, image, goal, changes, checks):
         or not proof["source"].strip()
     ):
         return False
-    cases = [*changes, *checks]
+    return bool(changes) and calculation_matches(image, proof["source"], [*changes, *checks])
+
+
+def calculation_matches(image, source, cases):
+    """Require exact answers from the same calculation in both orders."""
     for ordered in (cases, cases[::-1]):
-        rows = answers(image, source_text(proof["source"]), "derive", [x for x, _ in ordered])
+        rows = answers(image, source_text(source), "derive", [x for x, _ in ordered])
         if not all(
             "answer" in result and canonical_json(result["answer"]) == canonical_json(y)
             for result, (_, y) in zip(rows, ordered, strict=True)
         ):
             return False
-    return bool(changes)
+    return bool(cases)
 
 
 def source_text(source):
