@@ -1817,6 +1817,41 @@ class EvolutionTests(unittest.TestCase):
                     sandbox.invoke("image", GOOD, "solve", [[]])
                 self.assertIs(type(result.exception), kind)
 
+    def test_daemon_launch_failure_has_one_retry_before_the_entrypoint_only(self):
+        failure = b"docker: Error response from daemon: failed to create task"
+        for diagnostic, recover, attempts in (
+            (failure, True, 2), (failure, False, 2),
+            (b"WARNING: host limits\n" + failure, True, 2),
+            (sandbox._STARTED + b"\n" + failure, False, 1),
+            (failure + sandbox._STARTED, False, 1), (b"unknown", False, 1),
+        ):
+            calls = []
+
+            def run(
+                command, *, input, stderr, stdout, timeout, check,
+                calls=calls, recover=recover, diagnostic=diagnostic,
+            ):
+                calls.append((command[command.index("--name") + 1], input, timeout))
+                if len(calls) == 2 and recover:
+                    stdout.write(b'[{"answer": 0}]')
+                    return SimpleNamespace(returncode=0)
+                stderr.write(diagnostic)
+                return SimpleNamespace(returncode=125)
+
+            with self.subTest(diagnostic=diagnostic, recover=recover), patch.object(
+                sandbox.subprocess, "run", side_effect=run,
+            ):
+                if recover:
+                    self.assertEqual(sandbox.invoke("image", GOOD, "solve", [[]]), [{"answer": 0}])
+                else:
+                    with self.assertRaises(ValueError):
+                        sandbox.invoke("image", GOOD, "solve", [[]])
+                self.assertEqual(len(calls), attempts)
+                if attempts == 2:
+                    self.assertNotEqual(calls[0][0], calls[1][0])
+                    self.assertEqual(calls[0][1], calls[1][1])
+                    self.assertLessEqual(calls[1][2], calls[0][2])
+
     def test_candidate_failure_keeps_cost_and_parent_failures_propagate(self):
         project = evolution.Project.read(self.seed())
         ctx = MagicMock()

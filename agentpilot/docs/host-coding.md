@@ -139,6 +139,11 @@ agentpilot project prepare \
   a nearby illegal input. Both predicates must reject the negative control
   and the replacement must pass the entire public set with the original
   top-level types. Otherwise a development conflict prompts a new draft.
+  If only some inputs in the final generated draft violate cited
+  preconditions, one request can replace those inputs alone. It receives
+  no outputs or implementations. The original interface check must accept
+  the full revised set, preserving its size, dimensions and all valid inputs.
+  A broken predicate or an incompatible top-level type cannot use this path.
   Private examples can never trigger this revision.
   For bad comparison inputs the host requests replacements for just
   those inputs and keeps valid pairs. If direct drafts fail, the proposer
@@ -166,8 +171,9 @@ agentpilot project prepare \
   Unresolved disagreements stop the handoff. Comparison inputs are then generated
   separately and withheld from the initial program and worker. Check the contract
   and coverage yourself. Different calls to one model can share blind spots.
-* Generation from a goal can make up to 30 preparation calls. Two of these
-  calls are available only for a three-way control conflict. Adapter, control,
+* Generation from a goal can make up to 31 preparation calls. Two of these
+  calls are available only for a three-way control conflict and one for
+  repairing invalid public examples on the final draft. Adapter, control,
   comparison, fallback transformation, program and up to two independent reference generators each allow
   three attempts. All adapter drafts share the interface review and optional
   type clarification. A completed but unreadable interface review allows one
@@ -431,7 +437,10 @@ on the new suite before selecting a seed. Within a version the same run continue
 If a program fails to execute while the host remeasures a revision, the
 previous suite and archive remain active. During a batch, an execution failure
 of the candidate alone is recorded as a rejected attempt with its cost. A
-failed parent measurement or Docker launch error still surfaces to the host.
+failed parent measurement or persistent Docker launch error still surfaces to
+the host. A Docker daemon rejection before the Python entry point starts
+can retry once within the original 20-second deadline. The host never retries
+an observed program failure or timeout through this path.
 Selection ranks by comparison passes, then development passes, retaining the
 incumbent on ties. A suite change earns no program improvement credit.
 

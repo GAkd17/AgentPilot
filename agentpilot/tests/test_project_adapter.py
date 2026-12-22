@@ -530,6 +530,46 @@ class ProjectTests(unittest.TestCase):
             prepare(**args, generate_missing=True)
         self.assertEqual(client.complete.call_count, 2)
 
+    def test_last_generated_draft_can_repair_only_invalid_public_inputs(self):
+        goal = "Count unique words in a list of at least one word."
+        spec = {
+            **COMPATIBLE,
+            "preconditions": "at least one word",
+            "input_check": "def violation(data): return None if data else 'at least one word'",
+        }
+        draft = receipt({"source": BASE, "contract": CONTRACT, "blocked": "none"})
+        for i, (answer, error) in enumerate((
+            ('["one", "one"]', ValueError),
+            ("[]", author.InterfaceConflict),
+            ('["more", "words"]', None),
+        )):
+            with self.subTest(answer=answer):
+                folder = self.root / str(i)
+                folder.mkdir()
+                client = Mock()
+                client.complete.side_effect = [
+                    receipt({"shape": ""}), draft, receipt(spec),
+                    receipt({"requirement": "", "negative": "", "input_check": ""}),
+                    draft, draft, receipt({"case_1": answer}),
+                    receipt({"correct_0": "1", "wrong_0": "2", "correct_1": "2", "wrong_1": "1"}),
+                    receipt({"case": "none", "issue": "", "expected": ""}),
+                    receipt({"case_0": '["other","other"]', "case_1": '["a","b"]'}),
+                ]
+                args = ("image", goal, PROGRAM, None, folder, "model", client)
+                if error:
+                    with self.assertRaises(error):
+                        author.prepare_inputs(*args)
+                    self.assertEqual(client.complete.call_count, 7)
+                    continue
+                _, source, _, suite, _, _ = author.prepare_inputs(*args)
+                self.assertEqual(len(suite.development), 2)
+                _, dev = run_fixture("image", source, "development")
+                self.assertEqual(dev, [["repeat", ["one", "one"]], ["empty", ["more", "words"]]])
+                data = json.loads(client.complete.call_args_list[6].args[0].prompt)
+                self.assertEqual(set(data["development"]), {"case_1"})
+                self.assertNotIn("expected", data)
+                self.assertNotIn("reference", data)
+
     def test_private_example_must_meet_independent_preconditions(self):
         client = Mock()
         client.complete.side_effect = [
