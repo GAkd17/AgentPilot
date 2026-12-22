@@ -595,6 +595,30 @@ class ConfirmationTests(unittest.TestCase):
         self.assertEqual(result["regressions"], 1)
         self.assertEqual(result["reason"], "observed_regression")
 
+    def test_known_controls_can_veto_a_blind_gain_but_never_add_support(self):
+        for i, bad in enumerate(("1", "1/0")):
+            with self.subTest(value=bad):
+                self.root = self.root / str(i)
+                self.root.mkdir()
+                result = self.compare(
+                    "['a'+str(seed)] * 2", "['b'+str(seed)] * 2",
+                    candidate=f"def solve(data): return len(set(data)) if data else {bad}",
+                )
+                self.assertEqual(result["outcome"], "held")
+                self.assertEqual(result["reason"], "control_regression")
+                self.assertEqual(result["support"], 2 * confirmation.DRAWS)
+                self.assertEqual(result["regressions"], 0)
+                self.assertEqual(self.client.complete.call_count, 4)
+                self.client.complete.reset_mock()
+
+    def test_existing_control_miss_alone_cannot_veto_a_gain(self):
+        result = self.compare(
+            "['a'+str(seed)] * 2", "['b'+str(seed)] * 2",
+            candidate="def solve(data): return len(data) if 'x' in data else len(set(data))",
+        )
+        self.assertEqual(result["outcome"], "confirmed")
+        self.assertEqual(result["support"], 2 * confirmation.DRAWS)
+
     def test_reversed_execution_detects_order_dependence(self):
         source = "seen = 0\ndef solve(data):\n    global seen\n    seen += 1\n    return seen"
         result = self.compare(

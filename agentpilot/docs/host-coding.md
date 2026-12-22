@@ -646,7 +646,12 @@ ordinary ranking throughout.
    across both workloads. `support` reports the resulting count. The
    `origins` map in `confirmation/cases.json` links transformed input digests
    to their public source digests. Any regression still blocks publication.
-   With no losses this takes at least five supporting wins. Only `confirmed` replaces
+   With no losses this takes at least five supporting wins.
+6. Before publication, replay the candidate on the frozen control inputs in
+   both orders. An exception or loss of a previously correct control returns
+   `control_regression`. A wrong answer already missed by the initial program
+   does not by itself block progress. Controls cannot supply wins, change the
+   sign test, trigger another nomination or enter feedback. Only `confirmed` replaces
    the original in `best.py`. See `confirmation` in `evolution.json` for the
    verdict. The run closes after this comparison. Keep these results out of
    subsequent proposals, policy feedback and candidate selection.

@@ -260,6 +260,21 @@ def _workloads(project, seeds, spec, exposed, draft, supplement):
     return groups, invalid, supplemented, pilots, diagnostics, origins
 
 
+def _preserves_controls(image, controls, original, candidate):
+    """Known answers can veto a regression, never contribute a win."""
+    inputs = [x for x, _, _ in controls]
+    after = _stable(image, candidate, "solve", inputs)
+    if any("error" in row for row in after):
+        return False
+    missed = [
+        i for i, (_, expected, _) in enumerate(controls) if not matches(after[i], expected)
+    ]
+    if not missed:
+        return True
+    before = _stable(image, original, "solve", inputs)
+    return not any(matches(before[i], controls[i][1]) for i in missed)
+
+
 def confirm(client, model, folder, project, original, candidate, exposed):
     """Freeze one challenger. Never feed terminal results into another decision."""
     folder.mkdir()
@@ -278,6 +293,7 @@ def confirm(client, model, folder, project, original, candidate, exposed):
         "refinement_support": "one_per_public_input_across_workloads",
         "workloads": list(WORKLOADS),
         "rule": "paired_sign_replication_no_regression",
+        "controls": "veto_only",
     }
     save(folder / "plan.json", plan)
     result = {"outcome": "held", "plan": digest(canonical_json(plan))}
@@ -501,6 +517,8 @@ def confirm(client, model, folder, project, original, candidate, exposed):
             return result | {"reason": "observed_regression"}
         if p > SIGN_LEVEL or not all(wins[name] for name in groups):
             return result | {"reason": "insufficient_support"}
+        if not _preserves_controls(image, snap["controls"], original, candidate):
+            return result | {"reason": "control_regression"}
         return result | {"outcome": "confirmed", "reason": "replicated_gain"}
     except DispatchError:
         raise
