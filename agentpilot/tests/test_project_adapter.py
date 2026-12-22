@@ -298,11 +298,17 @@ class ProjectTests(unittest.TestCase):
                     )
 
     def test_recovered_controls_need_private_agreement_before_generating_a_program(self):
-        for fold in (True, False):
-            with self.subTest(fold=fold):
+        for stage in ("experiment", "private", "consistent", "repeated", "invalid"):
+            with self.subTest(stage=stage):
                 args = self.inputs()
-                args.update(program=None, adapter=None, output=self.root / str(fold))
+                args.update(program=None, adapter=None, output=self.root / stage)
+                fold = stage in ("experiment", "private")
                 draft = BASE.replace("set(data)", "{w.lower() for w in data}") if fold else BASE
+                draw = {
+                    "experiment": "['a', 'A'] if seed == 63 else ['test']",
+                    "repeated": "['one', 'one']",
+                    "invalid": "42",
+                }.get(stage, "['test', str(seed)]")
                 model = self.client.return_value
                 model.complete.reset_mock()
                 model.complete.side_effect = [
@@ -316,19 +322,24 @@ class ProjectTests(unittest.TestCase):
                         "invariant": "def violation(p): return 'count' if len(set(p[0]))!=p[1] else None",
                     }),
                     receipt({"case": "none", "issue": "", "expected": ""}),
+                    receipt({"source": f"def generate(seed): return {draw}"}),
                     receipt({"case_0": '["HIDDEN","hidden"]', "case_1": '["private"]'}),
                     receipt({"source": PROGRAM}),
                 ]
-                if fold:
-                    with self.assertRaisesRegex(checks.ControlMismatch, "frozen suite") as caught:
+                if stage != "consistent":
+                    message = {
+                        "experiment": "diverged", "private": "frozen suite",
+                    }.get(stage, "No fresh legal input")
+                    with self.assertRaisesRegex(checks.ControlMismatch, message) as caught:
                         prepare(**args, generate_missing=True)
                     self.assertNotIn("hidden", str(caught.exception))
                     self.assertFalse((args["output"] / "runtime.toml").exists())
-                    self.assertEqual(model.complete.call_count, 8)
+                    self.assertEqual(model.complete.call_count, 9 if stage == "private" else 8)
                 else:
                     self.assertEqual(prepare(**args, generate_missing=True)["pairs"], 2)
-                    self.assertEqual(model.complete.call_count, 9)
+                    self.assertEqual(model.complete.call_count, 10)
                 prompts = [c.args[0].prompt for c in model.complete.call_args_list]
+                self.assertEqual(set(json.loads(prompts[7])), {"goal", "first", "second"})
                 self.assertNotIn("hidden", str(prompts))
                 self.assertNotIn("private", str(prompts))
 

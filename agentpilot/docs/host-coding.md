@@ -163,7 +163,13 @@ agentpilot project prepare \
   across all inputs, preserving any agreed control. Either implementation can
   qualify. A separate property must quote the goal, refute every displaced
   control answer in both execution orders and flag no proposed public result.
-  Neither call gets the competing answers. Once both halves of the suite
+  Neither call gets the competing answers. After the public review, one
+  request compares the two implementations and designs a generator to try
+  to separate them. The host draws 64 inputs, removes duplicates and public
+  examples and checks the input domain. At least one fresh legal input must
+  remain. Both implementations must agree on every retained input. These
+  local experiments supply no training examples, scores or policy credit.
+  The host then generates private comparisons. Once both halves of the suite
   are frozen, the host replays that same goal-only implementation locally in
   both orders. It must reproduce every final answer, including the private
   comparisons. A mismatch stops preparation before program generation.
@@ -175,7 +181,7 @@ agentpilot project prepare \
   Unresolved disagreements stop the handoff. Comparison inputs are then generated
   separately and withheld from the initial program and worker. Check the contract
   and coverage yourself. Different calls to one model can share blind spots.
-* Generation from a goal can make up to 31 preparation calls. Two of these
+* Generation from a goal can make up to 32 preparation calls. Three of these
   calls are available only for a three-way control conflict and one for
   repairing invalid public examples on the final draft. Adapter, control,
   comparison, fallback transformation, program and up to two independent reference generators each allow
