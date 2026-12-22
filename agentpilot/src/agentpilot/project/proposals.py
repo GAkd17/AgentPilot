@@ -347,8 +347,11 @@ Choose one of allowed_actions:
   look for evidence that would falsify that result before repeating the repair.
   Select development or trial IDs for independent recomputation, or [] for all
   public inputs. An ID never forces an answer during repair.
-* continue_program_rsi when current scored evidence already guides the next fix
-  and no meaningful new test is ready. finish when the goal is established.
+* continue_program_rsi when the public evidence is sufficient to start or
+  continue program research. Before the first batch, even a perfect public
+  result still needs a search attempt. If there is no concrete gap to
+  address, proceed without manufacturing one. Choose finish only when it is
+  available in allowed_actions and the goal is established.
 
 Only scored development cases provide targets to the program worker. A new failure
 must become a probe before it can count. A single narrow test gives weak
@@ -1032,7 +1035,11 @@ def propose(
     history,
     experiment=None,
 ):
-    allowed = ["continue_program_rsi", "finish"]
+    allowed = ["continue_program_rsi"]
+    # Only public progress may affect the offered actions. The host checks
+    # the private comparison separately if the proposer asks to finish.
+    if any("batch" in item for item in history):
+        allowed.append("finish")
     if mode in ("tasks", "both"):
         allowed.append("add_tasks")
     if mode in ("evaluator", "both"):

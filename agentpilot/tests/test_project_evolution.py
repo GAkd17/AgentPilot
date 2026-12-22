@@ -707,6 +707,12 @@ class EvolutionTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["rounds"], 2)
         self.assertEqual(run.call_args.args[0].environment.settings["model"], "model")
         self.assertEqual(self.client.complete.call_args.args[0].model, "review-model")
+        first, later = [
+            json.loads(call.args[0].prompt)["allowed_actions"]
+            for call in self.client.complete.call_args_list
+        ]
+        self.assertNotIn("finish", first)
+        self.assertIn("finish", later)
 
     def test_fenced_independent_source_and_copied_public_pair(self):
         ctx = self.context(WEAK)
@@ -2368,7 +2374,7 @@ class EvolutionTests(unittest.TestCase):
         )
         self.assertEqual(
             set(data["allowed_actions"]),
-            {"add_tasks", "repair_evaluator", "finish", "continue_program_rsi"},
+            {"add_tasks", "repair_evaluator", "continue_program_rsi"},
         )
 
     def test_search_only_surfaces_new_public_differences_and_keeps_predictions_separate(self):

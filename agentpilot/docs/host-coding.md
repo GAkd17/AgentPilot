@@ -284,7 +284,7 @@ and validates the results before changing a suite or a program.
 | Test a new behavior or plausible shortcut | `add_tasks` with public probes | Verify targets, check which behavior the probes expose and create independent pairs. |
 | Investigate a grading defect | `repair_evaluator` with input IDs or corrections | Recompute targets and verify any proposed reference replacement. |
 | Assess the current targets | `trust` with optional disputed IDs | Protect the incumbent and check sensitivity to disputed pairs. |
-| Continue or stop | `continue_program_rsi` or `finish` | Respect the batch budget and verify completion on both splits. |
+| Continue or stop | `continue_program_rsi` or `finish` | Offer completion after a search batch, respect the budget and verify both splits. |
 
 For a generated evaluation in `both` or `evaluator` mode, the proposer first
 sees the goal and unlabeled public inputs alone. It can write a generator
