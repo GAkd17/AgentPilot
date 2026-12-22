@@ -152,13 +152,22 @@ agentpilot project prepare \
   proceeding. A potential replacement must also run on the public development
   inputs. An exception gives the author a chance to repair the source within
   the same attempt budget, without receiving any label.
+  If the new implementation produces a third answer for a generated control,
+  it cannot reverse any control where the earlier two answers agreed. An
+  independent property must quote the goal, refute every displaced control
+  answer in both execution orders and flag no revised public result.
+  A different implementation derived from the goal alone must then reproduce
+  every proposed development answer in reverse input order. Neither call gets
+  the competing answers. Failure stops preparation. This recovery path never
+  changes a supplied adapter or its controls.
   An independent check compares development results against the
   goal. A disputed answer requires an independent computation before the
   grader can change.
   Unresolved disagreements stop the handoff. Comparison inputs are then generated
   separately and withheld from the initial program and worker. Check the contract
   and coverage yourself. Different calls to one model can share blind spots.
-* Generation from a goal can make up to 28 preparation calls. Adapter, control,
+* Generation from a goal can make up to 30 preparation calls. Two of these
+  calls are available only for a three-way control conflict. Adapter, control,
   comparison, fallback transformation, program and up to two independent reference generators each allow
   three attempts. All adapter drafts share the interface review and optional
   type clarification. A completed but unreadable interface review allows one

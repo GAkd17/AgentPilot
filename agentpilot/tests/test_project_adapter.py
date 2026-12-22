@@ -242,6 +242,57 @@ class ProjectTests(unittest.TestCase):
                 client,
             )
 
+    def test_three_different_generated_answers_require_a_refutation_and_blind_replay(self):
+        client = Mock()
+        control = [["a", "a"], 8, 0]
+        dev = [("repeat", control[0]), ("empty", []), ("more", ["new", "words"])]
+        first = receipt({"source": "def reference(x): return len(set(x))"})
+        proof = {
+            "requirement": "unique words", "finding": "A word contributes once.",
+            "invariant": "def violation(p): return 'count' if len(set(p[0])) != p[1] else None",
+        }
+        other = "def reference(x): return len(dict.fromkeys(x))"
+        client.complete.side_effect = [first, receipt(proof), receipt({"source": other})]
+        source, controls = author.resolve_controls(
+            "image", GOAL, "def reference(x): return len(x)", CONTRACT,
+            [control, [[], 0, 1]], self.root, "model", client, development=dev,
+        )
+        checks.check_controls("image", source, controls)
+        self.assertEqual(controls[0], [control[0], 1, 8])
+        prompts = [json.loads(call.args[0].prompt) for call in client.complete.call_args_list]
+        self.assertEqual(prompts[1], {"goal": GOAL, "unlabeled_inputs": [control[0]]})
+        self.assertEqual(prompts[2], {"goal": GOAL})
+        for i, (rule, check) in enumerate((
+            ({**proof, "requirement": "unquoted"}, None),
+            ({**proof, "invariant": "def violation(p): return 'only one' if p[1]==8 else None"}, None),
+            (proof, "def reference(x): return int(bool(x))"),
+            (proof, "def reference(x): return len(set(x))"),
+            (proof, ""),
+        )):
+            with self.subTest(index=i):
+                path = self.root / str(i)
+                path.mkdir()
+                replies = [first, receipt(rule)]
+                if check is not None:
+                    replies.append(receipt({"source": check}))
+                client.complete.side_effect = replies
+                with self.assertRaises(checks.ControlMismatch):
+                    author.resolve_controls(
+                        "image", GOAL, "def reference(x): return len(x)", CONTRACT,
+                        [control, [[], 0, 1]], path, "model", client, development=dev,
+                    )
+
+    def test_control_recheck_cannot_reverse_other_agreed_answers(self):
+        client = Mock()
+        client.complete.return_value = receipt({"source": "def reference(x): return 1"})
+        with self.assertRaises(checks.ControlMismatch):
+            author.resolve_controls(
+                "image", GOAL, "def reference(x): return len(x)", CONTRACT,
+                [[["a", "a"], 3, 2], [[], 0, 1]], self.root, "model", client,
+                development=[("repeat", ["a", "a"]), ("empty", [])],
+            )
+        self.assertEqual(client.complete.call_count, 1)
+
     def test_replacement_that_only_runs_on_controls_can_be_repaired_without_labels(self):
         client = Mock()
         client.complete.side_effect = [

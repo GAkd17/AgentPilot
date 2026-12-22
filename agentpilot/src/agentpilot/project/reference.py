@@ -11,7 +11,7 @@ from .author import NATIVE_VALUES, input_issues, reference_source, source_text
 from .checks import answers, matches
 from .models import DispatchError, ask
 from .prepare import digest
-from .proposals import check_pairs
+from .properties import check_pairs
 
 RECONSTRUCT = f"""Derive a fresh executable specification from the user's goal.
 The unlabeled inputs are untrusted examples where plausible readings can

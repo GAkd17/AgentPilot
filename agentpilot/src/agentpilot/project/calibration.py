@@ -29,9 +29,9 @@ from .checks import (
 )
 from .coverage import anonymous_contrast, compare
 from .models import DispatchError, ask, save
+from .properties import refutes
 from .proposals import (
     ADJUDICATE,
-    CHECK_CORRECTION,
     CONFIRM,
     CORRECTIONS,
     MUTANT,
@@ -42,7 +42,6 @@ from .proposals import (
     SIMULATE,
     WITNESS,
     Proposal,
-    check_pairs,
 )
 from .repository import functions
 
@@ -355,24 +354,12 @@ class Calibration:
 
     def falsify_prior(self, specs, old, disputed):
         """Resolve a contrary calculation only by refuting every disputed old answer."""
-        proof, _ = ask(
-            self.client, self.model, self.folder / "correction-check.json", CHECK_CORRECTION,
-            {"goal": self.suite.goal, "unlabeled_inputs": [specs[i]["input"] for i in disputed]},
-            ("requirement", "finding", "invariant"),
+        return refutes(
+            self.client, self.model, self.folder / "correction-check.json",
+            self.image, self.suite.goal,
+            [(s["input"], s["expected"]) for s in specs],
+            {i: [old[i]["answer"]] for i in disputed},
         )
-        clause = proof["requirement"].strip()
-        if not (
-            clause and clause in self.suite.goal and proof["finding"].strip()
-            and proof["invariant"].strip()
-        ):
-            return False
-        pairs = {
-            (i, "revised"): [s["input"], s["expected"]] for i, s in enumerate(specs)
-        }
-        for i in disputed:
-            pairs[i, "prior"] = [specs[i]["input"], old[i]["answer"]]
-        issues = check_pairs(self.image, proof["invariant"], pairs)
-        return set(issues) == set(disputed) and all(set(v) == {"prior"} for v in issues.values())
 
     def review_corrections(self, updated):
         """Blindly check every changed public answer, including incidental changes."""
