@@ -450,8 +450,11 @@ original goal can be highlighted. A disagreement on private cases rejects the dr
 For changes to public answers, a fresh request receives only the original
 goal and the inputs whose answers would change. This includes incidental
 changes to older cases. The proposer may abstain or cite the goal and write
-`derive(data)` to compute a complete answer from scratch. It sees neither
-implementation nor any proposed answer. The host checks this calculation
+`derive(data)` to compute a complete answer from scratch. A blind calculation
+that defines only the public entry point `solve(data)` also works. The
+sandbox chooses the entry point before execution and always uses `derive`
+when present, even if it fails. The calculation receives neither implementation
+nor any proposed answer. The host checks this calculation
 against all revised development answers and frozen positive controls, in
 both orders. Abstention, an ungrounded explanation or a mismatch rejects
 the revision. The independent executions and private verification remain

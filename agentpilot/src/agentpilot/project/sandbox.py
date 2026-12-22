@@ -32,7 +32,12 @@ with contextlib.redirect_stdout(io.StringIO()):
     elif packet["mode"] == "development":
         result = [mod["CONTRACT"], mod["development"]()]
     else:
-        function = mod[packet["mode"]]
+        entry = packet["mode"]
+        # A blind calculation may use the public signature from the user's
+        # request. Resolve the name once, before executing any example.
+        if entry == "derive" and entry not in mod:
+            entry = "solve"
+        function = mod[entry]
         result = []
         for data in packet["inputs"]:
             try:

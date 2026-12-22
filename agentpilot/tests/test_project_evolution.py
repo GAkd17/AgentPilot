@@ -425,6 +425,22 @@ class EvolutionTests(unittest.TestCase):
             ctx.review_corrections(updated.suite)
         self.client.complete.assert_called_once()
 
+    def test_blind_calculation_can_use_the_public_signature_without_answer_selection(self):
+        for i, (source, accepted) in enumerate((
+            (GOOD, True),
+            (WEAK, False),
+            (GOOD + "\ndef derive(data): return 0", False),
+            (GOOD + "\ndef derive(data): raise ValueError()", False),
+            (WEAK + "\ndef derive(data): return len(set(data))", True),
+        )):
+            with self.subTest(source=source):
+                self.client.complete.return_value = derivation(source)
+                self.assertEqual(reconstruct(
+                    self.client, "model", self.root / f"entry-{i}.json", "image", GOAL,
+                    [(["ONE", "one"], 2)], [([], 0)],
+                ), accepted)
+        self.assertEqual(self.client.complete.call_count, 5)
+
     def test_derivation_requires_unique_exact_stable_results_and_unchanged_controls(self):
         for i, (body, expected) in enumerate((
             ("return []", False), ("return [1, 2]", False),
