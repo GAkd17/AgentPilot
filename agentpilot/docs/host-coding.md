@@ -133,8 +133,9 @@ agentpilot project prepare \
   top-level JSON types and quotes the relevant passages. If a type lacks a
   verifiable quote, one more call reads the goal alone to resolve it. Unspecified
   types remain open. This call also produces a Python check of input
-  preconditions. A malformed check or declared restrictions with no way
-  to report them allow one new draft from the original goal alone.
+  preconditions. Missing or malformed code and declared restrictions with
+  no way to report them allow one new draft from the original goal alone.
+  An unrestricted domain still needs an explicit check returning `None`.
   The host runs the check locally on development and comparison inputs
   and checks the observed input and output types. A violation must cite the
   original goal. Once during public preparation the proposer can challenge

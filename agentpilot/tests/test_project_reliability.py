@@ -694,6 +694,19 @@ class ConfirmationTests(unittest.TestCase):
         self.assertEqual(self.client.complete.call_count, 5)
         self.assertFalse((self.root / "confirmation/cases.json").exists())
 
+    def test_empty_domain_review_is_not_evidence_of_an_unrestricted_domain(self):
+        empty = {**COMPATIBLE, "input_check": ""}
+        self.client.complete.side_effect = [
+            receipt(empty), receipt({"preconditions": "", "input_check": ""}),
+        ]
+        result = confirmation.confirm(
+            self.client, "model", self.root / "empty", self.project, PROGRAM, GOOD, set()
+        )
+        self.assertEqual(result["reason"], "invalid_input_check")
+        self.assertEqual(self.client.complete.call_count, 2)
+        self.assertEqual(json.loads(self.client.complete.call_args.args[0].prompt), {"goal": GOAL})
+        self.assertFalse((self.root / "empty/cases.json").exists())
+
     def test_a_small_gain_and_a_gain_on_one_workload_are_unconfirmed(self):
         result = self.compare(
             "['pilot' if seed < 16 else 'a'] * 2",

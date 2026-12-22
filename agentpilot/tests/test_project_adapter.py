@@ -23,7 +23,7 @@ GOAL = "Count unique words in a list"
 CONTRACT = "Input string array, output integer."
 COMPATIBLE = {
     "preconditions": "",
-    "input_check": "",
+    "input_check": "def violation(data): return None",
     "input_type": "array",
     "input_quote": "a list",
     "output_type": "any",
@@ -624,7 +624,7 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(client.complete.call_count, 2)
 
     def test_malformed_input_check_is_repaired_without_example_or_answer_feedback(self):
-        for index, code in enumerate(("def violation(data): pass\ninvalid text", "x = 1")):
+        for index, code in enumerate(("", "def violation(data): pass\ninvalid text", "x = 1")):
             folder = self.root / str(index)
             folder.mkdir()
             client = Mock()

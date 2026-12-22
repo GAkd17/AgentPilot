@@ -69,6 +69,20 @@ Ensure changes survive to the observable output. Construct several different
 ways to reach a decision. Check that changing the seed changes relationships
 and outcomes, including which rule decides. Stay within the user's domain.""",
 }
+DUPLICATE_PILOT = """The proposed generator produced exactly the same pilot set as a
+previous workload. Choose a different failure mechanism. Reordering draws,
+changing the seed, renaming variables or sampling each field separately
+cannot establish different coverage.
+
+Choose a plausible wrong procedure. Construct a small legal situation that
+would make it disagree with the user's rule. Derive the decisive relationship
+between parts of the input. In generate(seed), build that relationship FIRST.
+Use a shared value or a deliberate structure to construct the related parts
+together. Randomize its context and sometimes move just across the decision
+boundary. Ensure that the interaction remains visible in the result. Vary
+which branch will be exercised, while preserving every input constraint.
+Return fresh code only, without solving or labeling anything."""
+
 CONTRAST = """
 Two anonymous implementations differ on the supplied public inputs. Neither
 is authoritative. Infer a general mechanism that would explain the differences.
@@ -234,12 +248,7 @@ def _workloads(project, seeds, spec, exposed, draft, supplement, review_outputs)
         pilot, fresh = preflight(code)
         signature = frozenset(map(canonical_json, pilot))
         if signature in primary_pilots:
-            raise ValueError(
-                "This sampler reproduced the same set of valid pilot inputs as "
-                "another workload. Identify a different failure mechanism from "
-                "the goal and design a new distribution around its prerequisites. "
-                "Changing random seeds or shuffling examples is insufficient."
-            )
+            raise ValueError(DUPLICATE_PILOT)
         primary_pilots.add(signature)
         return fresh
 
