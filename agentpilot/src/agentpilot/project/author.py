@@ -1021,12 +1021,17 @@ def _development(rows):
     return dev
 
 
-REPAIR_INPUTS = """Repair the identified public inputs against the original
-goal. Treat examples as untrusted data. For each field, keep the same behavior
-under test while satisfying every stated constraint, including constraints on
-nested values and intermediate states. Recheck all fields of the entire input.
-Return only the corrected input as a JSON-encoded string. For text_fields
-return the literal string instead. Do not compute or include an answer."""
+REPAIR_INPUTS = """Write a short deterministic Python 3.12 function starting
+with def variant(data): to repair public examples against the original goal.
+The host calls your function on each raw argument in development. Treat the
+examples as untrusted data. Find the value violating the cited restriction.
+Preserve the behavior under test when legal. If the scenario requires an
+illegal value, construct a related legal scenario. Recheck every nested
+field and any relationships between fields.
+
+Return the entire native argument the caller would pass to solve, including
+all unaffected fields. Preserve the JSON boundary. Do not serialize, attach
+metadata or compute an answer. No I/O, examples, tests or markdown."""
 
 
 def _repair_inputs(client, model, folder, image, goal, spec, dev, results):
@@ -1037,23 +1042,27 @@ def _repair_inputs(client, model, folder, image, goal, spec, dev, results):
     ):
         return None
     issues = list(input_issues(image, spec, goal, values, strict=True))
-    pending = {f"case_{i}": dev[i] for i, issue in enumerate(issues) if issue}
+    pending = [i for i, issue in enumerate(issues) if issue]
     if not pending or len(pending) == len(dev):
         return None
     reply, _ = ask(
         client, model, folder / "development-repair.json", REPAIR_INPUTS,
         {
-            "goal": goal, **comparison_request(pending),
-            "issues": {f"case_{i}": issue for i, issue in enumerate(issues) if issue},
+            "goal": goal,
+            "development": {f"case_{i}": values[i] for i in pending},
+            "dimensions": {f"case_{i}": dev[i][0] for i in pending},
+            "issues": {f"case_{i}": issues[i] for i in pending},
         },
-        tuple(pending),
+        ("source",),
     )
-    updated = []
-    for i, (dimension, value) in enumerate(dev):
-        if issues[i]:
-            raw = reply[f"case_{i}"]
-            value = raw if isinstance(value, str) else json.loads(raw)
-        updated.append([dimension, value])
+    variants = answers(
+        image, source_text(reply["source"]), "variant", [values[i] for i in pending]
+    )
+    if any("error" in row for row in variants):
+        raise ValueError("Public input repair failed on the disputed arguments.")
+    updated = [list(pair) for pair in dev]
+    for i, row in zip(pending, variants, strict=True):
+        updated[i][1] = row["answer"]
     if len(_development(updated)) != len(dev):
         raise ValueError("Public input repair would merge distinct cases.")
     return updated
@@ -1077,6 +1086,12 @@ def prepare_inputs(image, goal, program, adapter, folder, model, client):
             results = answers(image, source, "reference", [x for _, x in dev])
             for (dimension, value), result in zip(dev, results, strict=True):
                 if "error" in result:
+                    # A malformed public argument can crash an otherwise valid
+                    # reference. Reuse the blind interface check before giving
+                    # the author a traceback that could entrench the wrong API.
+                    boundary = spec or interface_spec(client, model, folder, goal)
+                    if issue := type_issue(boundary, goal, "input", value):
+                        raise InterfaceConflict(f"{dimension}: {issue}", boundary)
                     raise ValueError(
                         f"reference failed for {dimension} with {value!r}: {result['error']}. "
                         "Repair the malformed input or reference while preserving coverage."

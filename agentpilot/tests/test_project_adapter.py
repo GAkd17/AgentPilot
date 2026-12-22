@@ -536,6 +536,28 @@ class ProjectTests(unittest.TestCase):
         self.assertIn("inputs", prompts[3])
         self.assertEqual(report["contract"], CONTRACT)
 
+    def test_bad_argument_gets_a_grounded_type_correction_even_if_reference_crashes(self):
+        wrapped = BASE.replace("set(data)", "set(data[:])").replace(
+            '["one", "one"]', '{"payload": ["one", "one"]}'
+        )
+        client = Mock()
+        client.complete.side_effect = [
+            receipt({"shape": ""}),
+            receipt({"source": wrapped, "contract": CONTRACT, "blocked": "none"}),
+            receipt(COMPATIBLE),
+            receipt({"source": BASE, "contract": CONTRACT, "blocked": "none"}),
+            receipt({"correct_0": "1", "wrong_0": "2", "correct_1": "0", "wrong_1": "1"}),
+            receipt({"case": "none", "issue": "", "expected": ""}),
+            receipt({"case_0": '["a","a","a"]', "case_1": '["b"]'}),
+        ]
+        author.prepare_inputs("image", GOAL, PROGRAM, None, self.root, "model", client)
+        prompts = [json.loads(c.args[0].prompt) for c in client.complete.call_args_list]
+        self.assertEqual(prompts[2], {"goal": GOAL})
+        self.assertIn("observed object", prompts[3]["preparation_error"])
+        self.assertNotIn("previous_source", prompts[3])
+        self.assertNotIn("payload", str(prompts[3]))
+        self.assertEqual(len(prompts), 7)
+
     def test_interface_review_ignores_unquoted_assumptions_and_checks_actual_output(self):
         client = Mock()
         client.complete.side_effect = [
@@ -639,6 +661,7 @@ class ProjectTests(unittest.TestCase):
         draft = receipt({"source": BASE, "contract": CONTRACT, "blocked": "none"})
         for i, (answer, error) in enumerate((
             ('["one", "one"]', ValueError),
+            ("data[0]", ValueError),
             ("[]", author.InterfaceConflict),
             ('["more", "words"]', None),
         )):
@@ -649,7 +672,7 @@ class ProjectTests(unittest.TestCase):
                 client.complete.side_effect = [
                     receipt({"shape": ""}), draft, receipt(spec),
                     receipt({"requirement": "", "negative": "", "input_check": ""}),
-                    draft, draft, receipt({"case_1": answer}),
+                    draft, draft, receipt({"source": f"def variant(data): return {answer}"}),
                     receipt({"correct_0": "1", "wrong_0": "2", "correct_1": "2", "wrong_1": "1"}),
                     receipt({"case": "none", "issue": "", "expected": ""}),
                     receipt({"case_0": '["other","other"]', "case_1": '["a","b"]'}),
@@ -665,9 +688,38 @@ class ProjectTests(unittest.TestCase):
                 _, dev = run_fixture("image", source, "development")
                 self.assertEqual(dev, [["repeat", ["one", "one"]], ["empty", ["more", "words"]]])
                 data = json.loads(client.complete.call_args_list[6].args[0].prompt)
-                self.assertEqual(set(data["development"]), {"case_1"})
+                self.assertEqual(data["development"], {"case_1": []})
+                self.assertEqual(data["dimensions"], {"case_1": "empty"})
                 self.assertNotIn("expected", data)
                 self.assertNotIn("reference", data)
+
+    def test_public_repair_transforms_only_invalid_native_arguments(self):
+        goal = "Input is an object. Counts are positive."
+        spec = {
+            **COMPATIBLE, "input_type": "object", "input_quote": "an object",
+            "input_check": (
+                "def violation(d): return 'Counts are positive' if d['n'] < 1 else None"
+            ),
+        }
+        cases = [
+            ["zero", {"n": 0, "label": "123"}],
+            ["other", {"n": 5, "label": "unrelated"}],
+            ["negative", {"n": -1, "label": "null"}],
+        ]
+        client = Mock()
+        client.complete.return_value = receipt({
+            "source": "def variant(data): data['n'] = 1; return data"
+        })
+        repaired = author._repair_inputs(
+            client, "model", self.root, "image", goal, spec, cases, [{"answer": 42}] * 3
+        )
+        self.assertEqual(repaired, [
+            ["zero", {"n": 1, "label": "123"}], cases[1], ["negative", {"n": 1, "label": "null"}],
+        ])
+        self.assertEqual(cases[0][1]["n"], 0)
+        prompt = client.complete.call_args.args[0].prompt
+        self.assertNotIn("unrelated", prompt)
+        self.assertNotIn("42", prompt)
 
     def test_private_example_must_meet_independent_preconditions(self):
         client = Mock()

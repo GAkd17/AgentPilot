@@ -142,9 +142,13 @@ agentpilot project prepare \
   a nearby illegal input. Both predicates must reject the negative control
   and the replacement must pass the entire public set with the original
   top-level types. Otherwise a development conflict prompts a new draft.
+  If a public argument crashes the reference, the host checks the cited
+  input type first. A mismatch triggers a fresh draft from the goal and
+  the type conflict without passing the malformed implementation.
   If only some inputs in the final generated draft violate cited
-  preconditions, one request can replace those inputs alone. It receives
-  no outputs or implementations. The original interface check must accept
+  preconditions, one request can write a sandboxed `variant(data)` to
+  replace those inputs alone. It receives no outputs or implementations.
+  The original interface check must accept
   the full revised set, preserving its size, dimensions and all valid inputs.
   A broken predicate or an incompatible top-level type cannot use this path.
   Private examples can never trigger this revision.
