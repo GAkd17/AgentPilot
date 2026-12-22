@@ -158,13 +158,13 @@ agentpilot project prepare \
   inputs. An exception gives the author a chance to repair the source within
   the same attempt budget, without receiving any label.
   If the new implementation produces a third answer for a generated control,
-  it cannot reverse any control where the earlier two answers agreed. An
-  independent property must quote the goal, refute every displaced control
-  answer in both execution orders and flag no revised public result.
-  A different implementation derived from the goal alone must then reproduce
-  every proposed development answer in reverse input order. Neither call gets
-  the competing answers. Failure stops preparation. This recovery path never
-  changes a supplied adapter or its controls.
+  one fresh implementation derived from the goal alone computes every public
+  result in reverse input order. It must reproduce one existing implementation
+  across all inputs, preserving any agreed control. Either implementation can
+  qualify. A separate property must quote the goal, refute every displaced
+  control answer in both execution orders and flag no proposed public result.
+  Neither call gets the competing answers. Failure stops preparation. This
+  recovery path never changes a supplied adapter or its controls.
   An independent check compares development results against the
   goal. A disputed answer requires an independent computation before the
   grader can change.

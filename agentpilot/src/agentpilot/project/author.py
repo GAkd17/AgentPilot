@@ -586,48 +586,59 @@ Abstain with empty source if the requirement is ambiguous.
 No I/O, markdown, examples or tests."""
 
 
-def _verify_control_conflict(
-    image, goal, controls, original, alternate, results, development, folder, model, client,
+def _resolve_control_conflict(
+    image, goal, controls, source, original, alternate, results, development, folder, model, client,
 ):
-    """Only generated, still-public controls can enter this path."""
-    if not development:
-        return False
+    """Neither executable is privileged when the hand result disagrees with both."""
     inputs = [x for _, x in development]
     indices = {canonical_json(x): i for i, x in enumerate(inputs)}
-    disputed = {}
+    claims = {}
     for (x, manual, _), before, after in zip(controls, original, results, strict=True):
         i = indices.get(canonical_json(x))
-        if i is None or (matches(before, manual) and not matches(after, manual)):
-            return False
-        wrong = [y for y in (manual, before["answer"]) if not matches(after, y)]
-        if wrong:
-            disputed[i] = wrong
-    if not any(len(values) == 2 for values in disputed.values()):
-        return False
-    revised = answers(image, alternate, "reference", inputs)
-    if any("error" in row for row in revised) or any(
-        not matches(revised[indices[canonical_json(x)]], row["answer"])
-        for (x, _, _), row in zip(controls, results, strict=True)
-    ):
-        return False
-    if not refutes(
-        client, model, folder / "control-property.json", image, goal,
-        [(x, row["answer"]) for x, row in zip(inputs, revised, strict=True)], disputed,
-    ):
-        return False
-    # No repair loop on a measured disagreement. This implementation gets
-    # neither the generated description nor an example, property or answer.
+        if i is None:
+            raise ControlMismatch("Only generated public controls can be reconsidered.")
+        claims[i] = [manual, before["answer"], after["answer"]]
+    if not any(len({canonical_json(v) for v in group}) == 3 for group in claims.values()):
+        raise ControlMismatch("No independent resolution for the disputed controls.")
+
+    # One blind computation. No code, contract, example or disputed answer.
     reply, _ = ask(
         client, model, folder / "control-confirmation.json", CONTROL_CONFIRMATION,
         {"goal": goal}, ("source",),
     )
     if not reply["source"].strip():
-        return False
+        raise ControlMismatch("The independent implementation abstained.")
     check = reference_source(reply["source"])
-    if check.strip() == alternate.strip():
-        return False
-    confirmed = answers(image, check, "reference", inputs[::-1])
-    return canonical_json(confirmed[::-1]) == canonical_json(revised)
+    confirmed = answers(image, check, "reference", inputs[::-1])[::-1]
+    if any("error" in row for row in confirmed):
+        raise ControlMismatch("The independent implementation failed on a public input.")
+
+    disputed = {}
+    for i, values in claims.items():
+        wrong = [value for value in values if not matches(confirmed[i], value)]
+        if len(wrong) == 3 or len({canonical_json(v) for v in wrong}) != len(wrong):
+            raise ControlMismatch("The confirmation introduced a new answer or reversed agreement.")
+        if wrong:
+            disputed[i] = wrong
+    for candidate, rows in ((source, original), (alternate, results)):
+        if not all(
+            matches(confirmed[indices[canonical_json(x)]], row["answer"])
+            for (x, _, _), row in zip(controls, rows, strict=True)
+        ):
+            continue
+        if check.strip() in candidate:
+            break
+        revised = answers(image, candidate, "reference", inputs)
+        if canonical_json(confirmed) != canonical_json(revised):
+            break
+        if refutes(
+            client, model, folder / "control-property.json", image, goal,
+            [(x, row["answer"]) for x, row in zip(inputs, revised, strict=True)],
+            disputed, controls=True,
+        ):
+            return candidate, rows
+        break
+    raise ControlMismatch("Independent evidence did not resolve generated controls.")
 
 
 def resolve_controls(
@@ -664,13 +675,14 @@ def resolve_controls(
         as_reference=True,
     )
     if canonical_json(original) != canonical_json(results):
-        agrees = all(matches(r, c[1]) for r, c in zip(results, controls, strict=True))
-        if not agrees and not _verify_control_conflict(
-            image, goal, controls, original, alternate, results,
-            development, folder, model, client,
-        ):
-            raise ControlMismatch("Independent evidence did not resolve generated controls.")
-        source = alternate + "\nCONTRACT = " + repr(contract) + "\n"
+        replacement = alternate + "\nCONTRACT = " + repr(contract) + "\n"
+        if all(matches(r, c[1]) for r, c in zip(results, controls, strict=True)):
+            source = replacement
+        else:
+            source, results = _resolve_control_conflict(
+                image, goal, controls, source, original, replacement, results,
+                development, folder, model, client,
+            )
     # Keep an independently observed regression as the negative example.
     controls = [
         [x, row["answer"], wrong if matches(row, manual) else manual]

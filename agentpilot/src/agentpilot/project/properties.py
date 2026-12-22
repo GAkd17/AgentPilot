@@ -56,10 +56,18 @@ def _check_pairs(image, source, pairs, mode):
     return violations
 
 
-def refutes(client, model, path, image, goal, revised, disputed):
+def refutes(client, model, path, image, goal, revised, disputed, *, controls=False):
     """Every contested value must fail the property, and every revision must pass."""
+    instruction = CHECK_CORRECTION
+    if controls:
+        instruction += """
+Several different wrong answers are possible. A structural check alone
+can accept a wrong result of the right shape. Derive necessary facts about
+the contents independently from the input. Check both the structure and
+those facts, including what must remain unchanged. Use the smallest direct
+calculation that can falsify a plausible value. Abstain when uncertain."""
     proof, _ = ask(
-        client, model, path, CHECK_CORRECTION,
+        client, model, path, instruction,
         {"goal": goal, "unlabeled_inputs": [revised[i][0] for i in disputed]},
         ("requirement", "finding", "invariant"),
     )

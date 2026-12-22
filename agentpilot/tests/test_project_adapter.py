@@ -252,7 +252,7 @@ class ProjectTests(unittest.TestCase):
             "invariant": "def violation(p): return 'count' if len(set(p[0])) != p[1] else None",
         }
         other = "def reference(x): return len(dict.fromkeys(x))"
-        client.complete.side_effect = [first, receipt(proof), receipt({"source": other})]
+        client.complete.side_effect = [first, receipt({"source": other}), receipt(proof)]
         source, controls = author.resolve_controls(
             "image", GOAL, "def reference(x): return len(x)", CONTRACT,
             [control, [[], 0, 1]], self.root, "model", client, development=dev,
@@ -260,8 +260,21 @@ class ProjectTests(unittest.TestCase):
         checks.check_controls("image", source, controls)
         self.assertEqual(controls[0], [control[0], 1, 8])
         prompts = [json.loads(call.args[0].prompt) for call in client.complete.call_args_list]
-        self.assertEqual(prompts[1], {"goal": GOAL, "unlabeled_inputs": [control[0]]})
-        self.assertEqual(prompts[2], {"goal": GOAL})
+        self.assertEqual(prompts[1], {"goal": GOAL})
+        self.assertEqual(prompts[2], {"goal": GOAL, "unlabeled_inputs": [control[0]]})
+        original = "def reference(x): return len(set(x))"
+        keep = self.root / "keep"
+        keep.mkdir()
+        client.complete.side_effect = [
+            receipt({"source": "def reference(x): return len(x)"}),
+            receipt({"source": other}), receipt(proof),
+        ]
+        retained, corrected = author.resolve_controls(
+            "image", GOAL, original, CONTRACT, [control, [[], 0, 1]], keep,
+            "model", client, development=dev,
+        )
+        self.assertEqual(retained, original)
+        self.assertEqual(controls, corrected)
         for i, (rule, check) in enumerate((
             ({**proof, "requirement": "unquoted"}, None),
             ({**proof, "invariant": "def violation(p): return 'only one' if p[1]==8 else None"}, None),
@@ -272,10 +285,9 @@ class ProjectTests(unittest.TestCase):
             with self.subTest(index=i):
                 path = self.root / str(i)
                 path.mkdir()
-                replies = [first, receipt(rule)]
-                if check is not None:
-                    replies.append(receipt({"source": check}))
-                client.complete.side_effect = replies
+                client.complete.side_effect = [
+                    first, receipt({"source": other if check is None else check}), receipt(rule),
+                ]
                 with self.assertRaises(checks.ControlMismatch):
                     author.resolve_controls(
                         "image", GOAL, "def reference(x): return len(x)", CONTRACT,
@@ -291,7 +303,7 @@ class ProjectTests(unittest.TestCase):
                 [[["a", "a"], 3, 2], [[], 0, 1]], self.root, "model", client,
                 development=[("repeat", ["a", "a"]), ("empty", [])],
             )
-        self.assertEqual(client.complete.call_count, 1)
+        self.assertEqual(client.complete.call_count, 2)
 
     def test_replacement_that_only_runs_on_controls_can_be_repaired_without_labels(self):
         client = Mock()
