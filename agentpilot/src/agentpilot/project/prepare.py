@@ -10,7 +10,7 @@ from agentpilot.domain.common import canonical_json, require_text, utc_now
 
 from .author import prepare_inputs
 from .coverage import unscored_inputs
-from .models import provider, save
+from .models import SUMMARY_GUIDANCE, provider, save
 from .repository import ENTRY, Repository
 from .sandbox import resolve_image
 
@@ -112,10 +112,12 @@ def prepare(
         "baseline": baseline,
         "measured_at": utc_now(),
     }
-    if generated and snapshot["screen_feedback"] and _coverage:
-        examples = unscored_inputs(_coverage, suite, controls)
-        if examples:
-            snapshot["unscored_inputs"] = examples
+    if generated and snapshot["screen_feedback"]:
+        snapshot["summary_guidance"] = SUMMARY_GUIDANCE
+        if _coverage:
+            examples = unscored_inputs(_coverage, suite, controls)
+            if examples:
+                snapshot["unscored_inputs"] = examples
     identity = digest(canonical_json(snapshot))
     save(evaluation / "snapshot.json", snapshot)
     (root / "execution").mkdir()

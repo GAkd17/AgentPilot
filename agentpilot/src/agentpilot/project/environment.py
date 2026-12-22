@@ -54,7 +54,7 @@ from agentpilot.search.trace_store import TraceStore
 from .author import NATIVE_VALUES
 from .checks import measure
 from .evidence import Census, Measurements, publish
-from .models import InvalidResponse, ask, provider, save
+from .models import InvalidResponse, ProjectCompletions, ask, provider, save
 from .prepare import digest
 from .reliability import screen_feedback
 from .repository import ENTRY, Repository, functions
@@ -71,7 +71,8 @@ output is the target. Inspect the actual implementation and correct any mistaken
 of the selected mechanism using these observations."""
 
 OPEN_GUIDANCE = """Use the development observations to locate the general mechanism. Derive the
-required result directly from the original goal. Check the consequences at the
+required result directly from the original goal. Treat a generated description
+as an interface hint. It can contradict the user's actual rules. Check the consequences at the
 return statement, including what should be absent or unchanged. The current code
 and generated targets can share a mistaken assumption. Check whether a local
 choice can rule out a better complete result. Trace what the output encodes
@@ -380,9 +381,12 @@ def create_dependencies(config):
             definition_reader=repo,
         )
 
+    policy_client = client
+    if "summary_guidance" in snapshot:
+        policy_client = ProjectCompletions(client, snapshot["summary_guidance"])
     return AssemblyDependencies(
         providers=ProviderRegistry(
-            completions={"openrouter": client},
+            completions={"openrouter": policy_client},
             completion_accounting_reconcilers={
                 "openrouter": GenerationAccountingReconciler(
                     OpenRouterGenerationLookup(api_key=os.environ["OPENROUTER_API_KEY"]),

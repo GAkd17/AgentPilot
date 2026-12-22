@@ -333,7 +333,9 @@ def _review(
             folder,
             mode=mode,
             goal=project.suite.goal,
-            contract=snap["contract"],
+            # A generated description can repeat the precise grading error
+            # under investigation. The public rows already show the interface.
+            contract=None if snap.get("evaluation_origin") == "generated" else snap["contract"],
             source=source,
             development=dev,
             history=history,

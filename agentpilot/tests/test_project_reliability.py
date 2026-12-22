@@ -777,6 +777,24 @@ class ConfirmationTests(unittest.TestCase):
         self.assertNotIn("same", check.prompt)
         self.assertNotIn("private", check.prompt)
 
+    def test_dominance_check_requires_consistency_in_both_directions(self):
+        for i, (code, status) in enumerate((
+            ("def refute(p): return 'not distinct' if p[2] == len(set(p[0])) < p[1] else None",
+             "replaced"),
+            ("def refute(p): return 'always prefer the second'", "unresolved"),
+            ("def refute(p): return 'equal' if p[1] == p[2] else None", "unresolved"),
+        )):
+            self.root = self.root / str(i)
+            self.root.mkdir()
+            result = self.compare(
+                "['z',str(seed)] * 2", "['y'+str(seed)] * 2",
+                oracle="def reference(data): return 42 if 'z' in data else len(set(data))",
+                reconstruction=REFERENCE, assessment={"witness": '["same"]'}, invariant=code,
+            )
+            self.assertEqual(result["reference"]["check"], "refute")
+            self.assertEqual(result["reference"]["status"], status)
+            self.assertEqual(result["outcome"] == "confirmed", status == "replaced")
+
     def test_invariant_cannot_change_reference_by_role_or_rejecting_both(self):
         for i, invariant in enumerate((
             "def violation(pair): return 'reject all'",

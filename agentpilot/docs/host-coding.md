@@ -334,8 +334,11 @@ propose smaller follow-up trials to distinguish competing explanations. The
 host runs these trials under the same isolation and checks the new observations
 against the simulation when available.
 
-The proposer reviews the results, the public contract, the actual development
-answers and prior feedback. The host lists exact differences from the grader
+The proposer reviews the results, the original goal, the actual development
+answers and prior feedback. It receives the public contract when the adapter
+was supplied. A generated description can repeat the very mistake under
+investigation, so the decision uses the public examples for the interface
+instead. The host lists exact differences from the grader
 separately for the incumbent, predictions, candidate and simulation.
 The proposer decides which results the goal supports and chooses the number
 and scope of probes. For `add_tasks`, a trial ID proposes the independently
@@ -387,7 +390,13 @@ For changes to public answers, a separate request receives only the original
 goal and anonymous alternatives for each input. A generated contract can
 repeat the disputed assumption. The proposer tries to disprove both outputs
 and gives a checkable calculation for each case, including incidental changes
-to older cases. An ambiguous or contrary verdict rejects the revision.
+to older cases. Ambiguity rejects the revision. If a hand calculation instead
+selects an older answer, one further request sees only the goal and the
+unlabeled disputed inputs. It may cite the goal and write a necessary
+property. To resolve the conflict the property must refute every disputed old
+answer, flag no revised public answer and repeat in reverse order. Otherwise
+the correction is rejected. The two independent executions and private
+verification remain mandatory.
 Checks run in the same isolated Docker environment. The worker
 never receives the grader, control implementations or private comparison rows.
 Different model calls can still share a mistake or reject a valid correction.
@@ -429,7 +438,8 @@ working seed without asking a model to vote on the two programs.
 When the proposer explicitly requests a global hold and an audit by public
 input ID, a complete independent reproduction of every questioned answer
 allows one reconsideration. The proposer receives its concern, the original
-goal and the public inputs. To withdraw it must choose `use`, cite a passage
+goal, the independent implementation and the public inputs. To withdraw it
+must choose `use`, cite a passage
 from the goal, explain the error and independently reproduce every answer.
 The rejected correction remains rejected. The host records `prior_trust`
 and `withdrawal`. Incomplete execution, an invalid ID or a localized hold
@@ -564,7 +574,11 @@ ordinary ranking throughout.
    independent executable check of a necessary condition. It
    receives no hint about the prediction or results. Run that check on
    anonymous input and output pairs across all diagnostic pilots in both
-   orders. Only a reproducible violation by one implementation, with no
+   orders. For competing feasible results it can instead supply
+   `refute(triple)`. Given an input, a claim and an alternative, the function
+   must explain why the alternative is legal and strictly better, or return
+   `None`. The host exchanges their positions and includes agreements.
+   Only a reproducible violation by one implementation, with no
    counterevidence against the other, can distinguish them. An abstention,
    invalid draft or unresolved conflict leaves the original reference in
    place. Exclude the supplied witness from formal scoring even if its
@@ -605,7 +619,8 @@ generator with up to two repairs, an input check with optional type clarificatio
 and a blind simulation per review when coverage inputs are available. The
 generator and its public inputs are recorded in `coverage/`. Each independent
 interface review can redraft an unreadable response once. A reproduced
-correction request can add one reconsideration. Allow for an optional generator
+correction request can add one reconsideration. A contrary hand calculation
+can add one executable property check. Allow for an optional generator
 with up to two repairs when searching against a simulation,
 comparison retries, an input transformation with up to two repairs, a probe restatement when
 needed and a separate interface review with optional type clarification on
@@ -651,6 +666,10 @@ and uses any remaining budget in a fresh workspace seeded from the last
 trusted program and frozen evaluation. At the limit only eligible earlier
 candidates can enter the single terminal comparison. Interrupted requests
 or unresolved accounting still stop execution.
+New generated evaluations freeze `summary_guidance` in the project snapshot.
+The project provider includes this wording only for memory summaries, to
+explain reserved words in the existing lesson format. The core checks and
+attempt limits remain unchanged.
 Check `confirmation` and `selected` for the delivery decision. Verify actual
 paired measurements and skipped actions separately. Each inner batch supports
 the normal core resume command using its own config and batch ID. Automatic

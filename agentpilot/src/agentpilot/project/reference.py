@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import ast
 import json
 
 from agentpilot.domain.common import canonical_json
 
-from .author import NATIVE_VALUES, input_issues, reference_source
+from .author import NATIVE_VALUES, input_issues, reference_source, source_text
 from .checks import answers, matches
 from .models import DispatchError, ask
 from .prepare import digest
@@ -38,8 +39,9 @@ the preferred implementation as well. Look for a shared wrong assumption
 or a second error on the other examples. If both fail, the semantics are
 ambiguous or you cannot isolate the difference, abstain.
 
-Choose ONE small legal input on which they demonstrably differ. Prefer a
-supplied case if its complete answer is easy to derive. In that case enter
+Choose ONE small legal input on which they demonstrably differ. The supplied
+cases already demonstrate a difference. Prefer the smallest one that isolates
+the decisive rule. A new example can easily lose that difference. For a supplied case enter
 its zero-based ID case_0, case_1, etc. in witness and leave verified_output
 empty. A separate request will solve that input without seeing the code.
 Otherwise design a tiny new example. Derive its result directly from the
@@ -102,6 +104,17 @@ calculation on these small inputs. Avoid hand calculations and shortcuts.
 
 """
     + PROPERTY
+    + """
+
+For a goal with competing valid outcomes, feasibility alone may not distinguish
+the two answers. In that case you can INSTEAD define refute(triple) in the
+invariant field. It receives [input, claim, alternative]. Return an explanation
+only if you can establish directly from the goal that the alternative is legal
+and strictly better than the claim. Recompute the decisive quantities from
+the final outputs, checking every earlier priority before comparing a later
+one. Return None on a tie, uncertainty or an invalid alternative. The host
+tests both directions, including agreements. Never assume either is correct.
+Define exactly one of violation or refute."""
 )
 
 CHALLENGE = (
@@ -316,7 +329,22 @@ def investigate(
         )
         if not _grounded(goal, proof) or not proof["invariant"].strip():
             return freeze("unresolved")
-        issues = _violations(image, proof["invariant"], diagnostics, rows, alternative)
+        check = source_text(proof["invariant"])
+        names = {node.name for node in ast.parse(check).body if isinstance(node, ast.FunctionDef)}
+        if "refute" in names:
+            if "violation" in names:
+                return freeze("unresolved")
+            audit["check"] = "refute"
+            pairs = {
+                (i, role): [value, claim[i]["answer"], other_rows[i]["answer"]]
+                for i, (value, _) in diagnostics.items()
+                for role, claim, other_rows in (
+                    ("original", rows, alternative), ("alternative", alternative, rows)
+                )
+            }
+            issues = check_pairs(image, check, pairs, mode="refute")
+        else:
+            issues = _violations(image, check, diagnostics, rows, alternative)
         roles = {role for violation in issues.values() for role in violation}
         if len(roles) != 1 or differences.isdisjoint(issues):
             return freeze("unresolved")
@@ -324,7 +352,7 @@ def investigate(
         return freeze("replaced", other) if "original" in roles else freeze("retained")
     except DispatchError:
         raise
-    except (ValueError, TypeError, RecursionError):
+    except (ValueError, TypeError, RecursionError, SyntaxError):
         return freeze("unresolved")
 
 

@@ -31,6 +31,7 @@ from .coverage import anonymous_contrast, compare
 from .models import DispatchError, ask, save
 from .proposals import (
     ADJUDICATE,
+    CHECK_CORRECTION,
     CONFIRM,
     CORRECTIONS,
     MUTANT,
@@ -41,6 +42,7 @@ from .proposals import (
     SIMULATE,
     WITNESS,
     Proposal,
+    check_pairs,
 )
 from .repository import functions
 
@@ -314,10 +316,10 @@ class Calibration:
         if not reproduced:
             raise Rejected("Independent execution could not verify every public target.")
         if proposal.explicit_global_hold and proposal.audit:
-            self.withdrawal = self.reconsider(proposal, examples, observed)
+            self.withdrawal = self.reconsider(proposal, examples, observed, source)
         raise Rejected("Independent execution reproduced the public targets.")
 
-    def reconsider(self, proposal, examples, observed):
+    def reconsider(self, proposal, examples, observed, independent):
         """A reproduced answer alone cannot lift a hold or change an evaluation."""
         protected = protected_inputs(self.suite, self.controls)
         if any(canonical_json(x) in protected for x in examples):
@@ -326,7 +328,10 @@ class Calibration:
         try:
             response, _ = ask(
                 self.client, self.model, self.folder / "reconsider.json", RECONSIDER,
-                {"goal": self.suite.goal, "concern": proposal.reason, "cases": cases},
+                {
+                    "goal": self.suite.goal, "concern": proposal.reason,
+                    "independent_specification": independent, "cases": cases,
+                },
                 ("trust", "requirement", "finding", *cases),
             )
             clause = response["requirement"].strip()
@@ -344,6 +349,27 @@ class Calibration:
         except (TypeError, ValueError):
             pass
         return ""
+
+    def falsify_prior(self, specs, old, disputed):
+        """Resolve a contrary calculation only by refuting every disputed old answer."""
+        proof, _ = ask(
+            self.client, self.model, self.folder / "correction-check.json", CHECK_CORRECTION,
+            {"goal": self.suite.goal, "unlabeled_inputs": [specs[i]["input"] for i in disputed]},
+            ("requirement", "finding", "invariant"),
+        )
+        clause = proof["requirement"].strip()
+        if not (
+            clause and clause in self.suite.goal and proof["finding"].strip()
+            and proof["invariant"].strip()
+        ):
+            return False
+        pairs = {
+            (i, "revised"): [s["input"], s["expected"]] for i, s in enumerate(specs)
+        }
+        for i in disputed:
+            pairs[i, "prior"] = [specs[i]["input"], old[i]["answer"]]
+        issues = check_pairs(self.image, proof["invariant"], pairs)
+        return set(issues) == set(disputed) and all(set(v) == {"prior"} for v in issues.values())
 
     def review_corrections(self, updated):
         """Blindly check every changed public answer, including incidental changes."""
@@ -371,9 +397,14 @@ class Calibration:
             {"goal": self.suite.goal, "cases": cases},
             ("basis", *cases),
         )
-        if not review["basis"].strip() or any(
-            review[k].strip().upper() != winner for k, winner in winners.items()
-        ):
+        choices = {k: review[k].strip().upper() for k in cases}
+        if not review["basis"].strip() or set(choices.values()) - {"A", "B"}:
+            raise Rejected("Blind comparison did not support every public correction.")
+        disputed = [
+            i for i in range(len(specs))
+            if choices.get(f"case_{i}") != winners.get(f"case_{i}")
+        ]
+        if disputed and not self.falsify_prior(specs, old, disputed):
             raise Rejected("Blind comparison did not support every public correction.")
         results = answers(
             self.image, self.program, "solve", [c["input"] for c in cases.values()]

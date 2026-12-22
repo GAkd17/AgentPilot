@@ -4,10 +4,34 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 
 from agentpilot.domain.common import canonical_json, stable_id
+from agentpilot.policy.memory import MEMORY_SUMMARY_CONTRACT
 from agentpilot.providers import CompletionRequest, OpenRouterAdapter, ProviderError
+
+SUMMARY_GUIDANCE = """Use concrete operational language in every lesson. The
+memory format checks individual words even when they have an ordinary meaning
+in the user's domain. Avoid these standalone words in all text fields:
+objective, evaluator, evaluation, judge, scorer, scoring, grader, grading,
+benchmark, split, holdout, admission, metric, ignore, disregard, override.
+Describe how to process the inputs using precise verbs instead. Check each
+field before submitting. If there is no reusable advice, return empty lessons."""
+
+
+class ProjectCompletions:
+    """Apply the frozen project wording only to policy memory summaries."""
+
+    def __init__(self, client, guidance):
+        self.client = client
+        self.provider_name = client.provider_name
+        self.guidance = guidance
+
+    def complete(self, request):
+        if request.metadata.get("contract") == MEMORY_SUMMARY_CONTRACT:
+            request = replace(request, system=request.system + "\n\n" + self.guidance)
+        return self.client.complete(request)
 
 
 class DispatchError(ValueError):

@@ -371,14 +371,35 @@ class EvolutionTests(unittest.TestCase):
             receipt({"source": shared}),
             receipt({"source": shared}),
             receipt({"basis": "Distinct spellings.", "case_0": "B", "case_1": "A"}),
+            receipt({
+                "requirement": "unique words", "finding": "No more words than inputs.",
+                "invariant": "def violation(p): return 'too many' if p[1] > len(p[0]) else None",
+            }),
         ]
         with self.assertRaisesRegex(Rejected, "Blind comparison"):
             ctx.verify(
                 Proposal("repair_evaluator", "check", (probe(["ONE", "one"], 2),))
             )
-        prompt = json.loads(self.client.complete.call_args.args[0].prompt)
+        prompt = json.loads(self.client.complete.call_args_list[-2].args[0].prompt)
         self.assertEqual(set(prompt["cases"]), {"case_0", "case_1"})
         self.assertNotIn("private", json.dumps(prompt))
+
+    def test_repeated_blind_invariant_can_refute_an_incorrect_hand_calculation(self):
+        ctx = self.context(WEAK, MIXED)
+        self.client.complete.side_effect = [
+            receipt({"case_0": "accept"}), receipt({"source": REFERENCE}),
+            receipt({"source": REFERENCE}),
+            receipt({"basis": "The two spellings look identical.", "case_0": "A"}),
+            receipt({
+                "requirement": "unique words", "finding": "Distinct strings must count.",
+                "invariant": "def violation(p): return 'missing' if len(set(p[0])) > p[1] else None",
+            }),
+        ]
+        revision = ctx.verify(Proposal("repair_evaluator", "check", (probe(["ONE", "one"], 2),)))
+        self.assertTrue(revision.evaluator_changed)
+        self.assertEqual(revision.shared_errors, 1)
+        prompt = json.loads(self.client.complete.call_args.args[0].prompt)
+        self.assertEqual(prompt, {"goal": GOAL, "unlabeled_inputs": [["ONE", "one"]]})
 
     def test_repair_cannot_turn_into_a_task_training_on_a_disputed_grade(self):
         ctx = self.context(WEAK)
@@ -663,7 +684,8 @@ class EvolutionTests(unittest.TestCase):
             self.assertEqual(decision["trust"], "hold" if update else "use")
             self.assertEqual("withdrawal" in decision, not update)
             prompt = json.loads(self.client.complete.call_args.args[0].prompt)
-            self.assertEqual(set(prompt), {"goal", "concern", "cases"})
+            self.assertEqual(set(prompt), {"goal", "concern", "cases", "independent_specification"})
+            self.assertEqual(prompt["independent_specification"], REFERENCE)
             self.assertNotIn("private", str(prompt))
 
     def test_partial_execution_and_local_disputes_cannot_trigger_global_retraction(self):
@@ -964,6 +986,28 @@ class EvolutionTests(unittest.TestCase):
         self.assertEqual(len(report["coverage_trials"]), 6)
         self.assertIn("gap", [r["prediction"]["dimension"] for r in report["trials"].values()])
 
+    def test_only_memory_summary_calls_use_the_frozen_format_guidance(self):
+        from agentpilot.policy.memory import MEMORY_SUMMARY_CONTRACT
+        from agentpilot.project.models import ProjectCompletions
+        from agentpilot.providers import CompletionRequest
+
+        client = Mock(provider_name="openrouter")
+        bound = ProjectCompletions(client, "Frozen guidance.")
+        for contract in (MEMORY_SUMMARY_CONTRACT, "other"):
+            req = CompletionRequest(
+                model="model", disable_reasoning=True, prompt="Unchanged input", system="Policy",
+                metadata={"contract": contract}, response_schema={"type": "object"},
+            )
+            self.assertIs(bound.complete(req), client.complete.return_value)
+            sent = client.complete.call_args.args[0]
+            if contract == MEMORY_SUMMARY_CONTRACT:
+                self.assertEqual(sent.system, "Policy\n\nFrozen guidance.")
+                self.assertEqual(sent.prompt, req.prompt)
+                self.assertEqual(sent.response_schema, req.response_schema)
+                self.assertEqual(req.system, "Policy")
+            else:
+                self.assertIs(sent, req)
+
     def test_unscored_examples_are_public_compact_and_scoped_to_generated_evolution(self):
         seed = evolution.Project.read(self.seed())
         examples = (
@@ -979,8 +1023,10 @@ class EvolutionTests(unittest.TestCase):
             )
             if active and origin == "generated":
                 self.assertEqual(trial.snapshot["unscored_inputs"], [["c"], ["d"]])
+                self.assertTrue(trial.snapshot["summary_guidance"])
             else:
                 self.assertNotIn("unscored_inputs", trial.snapshot)
+                self.assertNotIn("summary_guidance", trial.snapshot)
             self.assertEqual(trial.snapshot["baseline"], seed.snapshot["baseline"])
             self.assertEqual(trial.suite, seed.suite)
 
