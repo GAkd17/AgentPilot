@@ -984,7 +984,7 @@ class PreparationTests(unittest.TestCase):
                     "wrong_1": "123",
                 }
             )
-            _, controls = author.independent_controls(
+            _, controls, confirmation = author.independent_controls(
                 "image",
                 "Return the input",
                 "def reference(data): return data",
@@ -995,9 +995,8 @@ class PreparationTests(unittest.TestCase):
                 "model",
                 client,
             )
-            self.assertEqual(
-                controls, [["null", "null", "123"], ["123", "123", "null"]]
-            )
+            self.assertIsNone(confirmation)
+            self.assertEqual(controls, [["null", "null", "123"], ["123", "123", "null"]])
             self.assertEqual(
                 len(
                     json.loads(client.complete.call_args.args[0].prompt)["text_fields"]
