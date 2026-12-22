@@ -192,14 +192,16 @@ agentpilot project prepare \
   Unresolved disagreements stop the handoff. Comparison inputs are then generated
   separately and withheld from the initial program and worker. Check the contract
   and coverage yourself. Different calls to one model can share blind spots.
-* Generation from a goal can make up to 37 preparation calls. Each of the two
+* Generation from a goal can make up to 38 preparation calls. Each of the two
   three-way conflict checks can use three calls. One call is reserved for
   repairing invalid public examples on the final draft. Adapter, control,
   comparison, fallback transformation, program and up to two independent reference generators each allow
   three attempts. All adapter drafts share the interface review and optional
   type clarification. A completed but unreadable interface review allows one
-  new request from the goal alone. Allow one structural repair, one public challenge to
-  the input check and two development
+  new request from the goal alone. Allow one structural repair. If the rebuilt
+  input checker has a syntax error, the proposer can correct it once using
+  the parser diagnostic and that goal-only draft. Allow one public challenge
+  to the input check and two development
   review calls with one format retry each. Supplied files skip their generation steps. Supplying only
   a program adds one call to extract the interface hint. The runner has its
   own calls and receipts.
@@ -736,7 +738,8 @@ decisions, new code, checks and controls. Allow for one initial coverage
 generator with up to two repairs, an input check with optional type clarification
 and a blind simulation per review when coverage inputs are available. The
 generator and its public inputs are recorded in `coverage/`. Each independent
-interface review can redraft an unreadable response once. A reproduced
+interface review can redraft an unreadable response once. A rebuilt input
+checker with invalid syntax can receive one parser diagnostic. A reproduced
 correction request can add one reconsideration. Changed public answers require
 one blind executable calculation. Allow for an optional candidate
 comparison generator and an optional generator with up to two repairs

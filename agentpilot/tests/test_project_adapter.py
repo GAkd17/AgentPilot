@@ -639,6 +639,38 @@ class ProjectTests(unittest.TestCase):
             self.assertEqual(spec["input_type"], "array")
             self.assertEqual(list(author.input_issues("image", spec, GOAL, [["sample"]])), [None])
 
+    def test_input_syntax_feedback_only_uses_goal_only_draft_once(self):
+        draft = "def violation(data)\n    return 'a list' if not isinstance(data, list) else None"
+        for i, source in enumerate((
+            draft.replace("data)", "data):"), draft, "def violation(data): return None",
+        )):
+            folder = self.root / f"parser-{i}"
+            folder.mkdir()
+            client = Mock()
+            client.complete.side_effect = [
+                receipt({**COMPATIBLE, "input_check": "# original draft"}),
+                receipt({"preconditions": "a list", "input_check": draft}),
+                receipt({"input_check": source}),
+            ]
+
+            def build(client=client, folder=folder):
+                return author.interface_spec(
+                    client, "model", folder, GOAL, proposed_inputs=[["sample"]]
+                )
+
+            if i == 0:
+                self.assertEqual(build()["input_check"], source)
+                self.assertEqual(build()["preconditions"], "a list")
+            else:
+                with self.assertRaisesRegex(InvalidResponse, "still unusable"):
+                    build()
+            self.assertEqual(client.complete.call_count, 3)
+            request = json.loads(client.complete.call_args.args[0].prompt)
+            self.assertEqual(set(request), {"goal", "draft", "diagnostic"})
+            self.assertEqual(request["draft"], draft)
+            self.assertTrue(request["diagnostic"])
+            self.assertNotIn("sample", str(request))
+
     def test_interface_review_dispatch_error_never_redrafts(self):
         args = self.inputs()
         args.update(program=None, adapter=None)
