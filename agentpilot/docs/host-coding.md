@@ -579,6 +579,13 @@ ordinary ranking throughout.
    It filters out controls and comparison cases first. This call sees neither
    output and can decline. Keep both original samplers.
 
+   A fresh pilot may expose a result outside the inferred JSON type. Before
+   scoring, the proposer can reread the original goal once, without seeing
+   the conflicting value, label, input or candidate. To recognize multiple
+   return types it must quote a passage for each, including the previously
+   inferred type. All other types remain excluded. See `output_type_review`.
+   Formal results cannot reopen the interface.
+
    On the supplemental pilot, check whether the programs behave differently
    on any distinct, previously unseen input. Allow one revision for a
    malformed or truncated response with verified accounting, a failed
@@ -636,7 +643,9 @@ ordinary ranking throughout.
    unlabeled differences. Ask it to identify the faulty assumption, quote
    the requirement and design a tiny distinguishing input. For an ordinary
    disagreement it can instead select a displayed pilot by ID, avoiding
-   transcription errors. A selected pilot or a suspected shared mistake
+   transcription errors. For a shared error the proposer is asked to
+   choose from cases where the property exposed the contradiction. It
+   receives neither observed answer. A selected pilot or a suspected shared mistake
    requires a prediction in a separate context containing only the original
    goal and the input. Otherwise the proposer includes its prediction with
    the new example.
@@ -711,6 +720,7 @@ check with optional clarification and one possible input predicate repair,
 two sampler drafts and one executable
 reference. Each primary draft allows up to three attempts before measurement.
 Each workload can add one supplemental sampler request and one revision.
+The run can add one goal-only review of conflicting output types.
 A pilot conflict can add one blind reconstruction with one optional format
 recovery, one executable check, one further derivation for a shared error
 with one possible revision, one request for a distinguishing

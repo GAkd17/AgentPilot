@@ -80,6 +80,17 @@ from a description of the domain. In input_quote and output_quote copy the exact
 contiguous user words in their original language establishing that type. Leave
 the corresponding quote empty for "any". No paraphrases."""
 
+OUTPUT_OPTIONS = """Independently read the entire original request. What
+top-level JSON values can the caller actually receive? Check every return
+path, including later exceptions and special outcomes. Distinguish a
+missing result from an empty container and a top-level value from a field.
+
+Each field is a JSON type. For each type explicitly permitted as a complete
+return value copy one short contiguous passage of the user's exact words
+that establishes it. Use the original language, without additional quotes.
+Return the empty string for all other types. Never infer an extra type
+from implementation habits, nested elements or ambiguous descriptions."""
+
 INTERFACE = BOUNDARY + """
 
 Independently audit the input domain. In preconditions give only short exact
@@ -412,11 +423,30 @@ def interface_spec(client, model, folder, goal, *, proposed_inputs=()):
     return spec
 
 
+def review_output_options(client, model, folder, goal, spec):
+    """An independent reading can establish a union, never erase a type check."""
+    quotes, _ = ask(
+        client, model, folder / "output-options.json", OUTPUT_OPTIONS, {"goal": goal},
+        tuple(sorted(set(_JSON_TYPES.values()))),
+    )
+    supported = tuple(
+        kind for kind, quote in quotes.items() if quote.strip() and quote.strip() in goal
+    )
+    if len(supported) > 1 and spec["output_type"].strip().lower() in supported:
+        spec["output_options"] = tuple(sorted(supported))
+
+
+def output_hint(spec):
+    return " or ".join(spec.get("output_options", ())) or spec["output_type"]
+
+
 def type_issue(spec, goal, side, example):
     required = spec[side + "_type"].strip().lower()
     quote = spec[side + "_quote"].strip()
     if required != "any" and _grounded(spec, side, goal):
         actual = _JSON_TYPES[type(example)]
+        if side == "output" and actual in spec.get("output_options", ()):
+            return None
         if actual != required:
             return (
                 f"Interface conflict with {quote!r}. The top-level {side} must be "

@@ -15,6 +15,8 @@ from .author import (
     author,
     input_issues,
     interface_spec,
+    output_hint,
+    review_output_options,
     source_text,
     type_issue,
 )
@@ -144,7 +146,7 @@ class _PilotGradingError(ValueError):
         self.total = total
 
 
-def _workloads(project, seeds, spec, exposed, draft, supplement):
+def _workloads(project, seeds, spec, exposed, draft, supplement, review_outputs):
     """Finalize the sampling plan on separate pilots before drawing the test."""
     snap = project.snapshot
     image, suite = snap["image"], project.suite
@@ -189,6 +191,11 @@ def _workloads(project, seeds, spec, exposed, draft, supplement):
                 raise ValueError("invalid sample")
             rows = answers(image, project.binding, "reference", pilot)
             failures = sum("error" in row for row in rows)
+            if not failures and any(
+                canonical_json(x) in available and type_issue(spec, suite.goal, "output", r["answer"])
+                for x, r in zip(pilot, rows, strict=True)
+            ):
+                review_outputs()
             if failures or any(
                 type_issue(spec, suite.goal, "output", r["answer"]) for r in rows
             ):
@@ -204,6 +211,8 @@ def _workloads(project, seeds, spec, exposed, draft, supplement):
                     available.remove(key)
                 pilots.append(value)
             return pilot, fresh
+        except (DispatchError, InvalidResponse):
+            raise
         except (ValueError, TypeError, SyntaxError):
             # Never expose private adapter errors, case contents or labels.
             message = (
@@ -319,7 +328,7 @@ def confirm(client, model, folder, project, original, candidate, exposed):
                 "goal": suite.goal,
                 "unlabeled_inputs": development,
                 "input_type": spec["input_type"],
-                "output_type": spec["output_type"],
+                "output_type": output_hint(spec),
             }
         elif snap.get("evaluation_origin") == "generated":
             retry = {
@@ -414,9 +423,18 @@ def confirm(client, model, folder, project, original, candidate, exposed):
                 history.append("inconclusive")
                 if not revised:
                     fallback = (code, ())
+            except (DispatchError, InvalidResponse):
+                raise
             except ValueError:
                 history.append("invalid")
         return fallback
+
+    @cache
+    def review_outputs():
+        # A sampler rewrite cannot resolve an overly narrow interface.
+        # Never send an input, result or proposed interpretation to this call.
+        review_output_options(client, model, folder, suite.goal, spec)
+        result["output_type_review"] = output_hint(spec)
 
     def validate_oracle(code):
         try:
@@ -446,7 +464,7 @@ def confirm(client, model, folder, project, original, candidate, exposed):
         spec = interface_spec(client, model, folder, suite.goal)
         result["reason"] = "invalid_challenges"
         groups, invalid, supplemented, pilots, diagnostics, origins = _workloads(
-            project, Random(plan["seed"]), spec, exposed, draft, supplement
+            project, Random(plan["seed"]), spec, exposed, draft, supplement, review_outputs
         )
 
         def record_sizes():

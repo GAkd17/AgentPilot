@@ -3,6 +3,7 @@
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -475,6 +476,81 @@ class ConfirmationTests(unittest.TestCase):
         self.assertNotIn("private", str(repair))
         self.assertEqual(result["fresh"], 2 * confirmation.DRAWS)
 
+    def test_conflicting_pilot_types_get_one_goal_only_review_before_sampling(self):
+        goal = GOAL + ". Return a number or null if the first word starts with u."
+        self.project.suite = replace(self.project.suite, goal=goal)
+        reference = "def reference(data): return None if data and data[0].startswith('u') else len(set(data))"
+        self.project.binding = reference
+        self.client.complete.side_effect = [
+            receipt({**COMPATIBLE, "output_type": "number", "output_quote": "a number"}),
+            receipt({"source": "def generate(seed): return ['u'+str(seed)] * 2"}),
+            receipt({"number": "a number", "null": "or null", "object": "",
+                     "boolean": "", "array": "", "string": ""}),
+            receipt({"source": "def generate(seed): return ['v'+str(seed)] * 2"}),
+            receipt({"source": reference}),
+        ]
+        result = confirmation.confirm(
+            self.client, "model", self.root / "types", self.project, PROGRAM,
+            reference.replace("reference", "solve"), set(),
+        )
+        self.assertEqual(result["outcome"], "confirmed")
+        self.assertEqual(result["output_type_review"], "null or number")
+        calls = self.client.complete.call_args_list
+        self.assertEqual(len(calls), 5)
+        self.assertEqual(json.loads(calls[2].args[0].prompt), {"goal": goal})
+        self.assertEqual(json.loads(calls[-1].args[0].prompt)["output_type"], "null or number")
+
+    def test_output_review_cannot_accept_an_uncited_type_or_drop_the_previous_type(self):
+        goal = "Return a number or null."
+        for i, (number, nothing, allowed) in enumerate((
+            ("a number", "or null", True), ("a number", "could be null", False),
+            ("", "or null", False), ("", "", False),
+        )):
+            folder = self.root / str(i)
+            folder.mkdir()
+            spec = {"output_type": "number", "output_quote": "a number"}
+            self.client.complete.return_value = receipt({
+                "number": number, "null": nothing, "object": "always an object",
+                "boolean": "", "array": "", "string": "",
+            })
+            author.review_output_options(self.client, "model", folder, goal, spec)
+            self.assertEqual(author.type_issue(spec, goal, "output", None) is None, allowed)
+            self.assertIsNone(author.type_issue(spec, goal, "output", 0))
+            for value in ({}, True, [], ""):
+                self.assertIsNotNone(author.type_issue(spec, goal, "output", value))
+
+    def test_no_output_type_reinterpretation_on_formal_draws(self):
+        goal = GOAL + ". Return a number."
+        self.project.suite = replace(self.project.suite, goal=goal)
+        self.project.binding = "def reference(data): return None if len(data[0])>5 else len(set(data))"
+        self.client.complete.side_effect = [
+            receipt({**COMPATIBLE, "output_type": "number", "output_quote": "a number"}),
+            receipt({"source": "def generate(seed): return ['u'+str(seed)] * 2"}),
+            receipt({"source": "def generate(seed): return ['v'+str(seed)] * 2"}),
+            receipt({"source": REFERENCE}),
+        ]
+        result = confirmation.confirm(
+            self.client, "model", self.root / "frozen", self.project, PROGRAM, GOOD, set()
+        )
+        self.assertEqual(result["outcome"], "held")
+        self.assertNotIn("output_type_review", result)
+        self.assertEqual(self.client.complete.call_count, 4)
+
+    def test_type_review_does_not_retry_an_unknown_charge(self):
+        self.project.suite = replace(self.project.suite, goal=GOAL + ". Return a number.")
+        self.project.binding = "def reference(data): return None"
+        self.client.complete.side_effect = [
+            receipt({**COMPATIBLE, "output_type": "number", "output_quote": "a number"}),
+            receipt({"source": "def generate(seed): return [str(seed)]"}),
+            DispatchError("pending"),
+        ]
+        with self.assertRaises(DispatchError):
+            confirmation.confirm(
+                self.client, "model", self.root / "billing", self.project, PROGRAM, GOOD, set()
+            )
+        self.assertEqual(self.client.complete.call_count, 3)
+        self.assertFalse((self.root / "billing/cases.json").exists())
+
     def test_dead_input_checker_can_be_repaired_before_sampling(self):
         self.client.complete.side_effect = [
             receipt({
@@ -705,6 +781,25 @@ class ConfirmationTests(unittest.TestCase):
         self.assertEqual(result["reference"]["frozen"], digest(faulty))
         self.assertEqual(result["outcome"], "held")
         self.assertEqual(self.client.complete.call_count, 9)
+
+    def test_shared_error_can_select_an_excluded_pilot_but_cannot_supply_its_label(self):
+        faulty = "def reference(data): return 42 if 'z' in data else len(set(data))"
+        result = self.compare(
+            "['z',str(seed)] * 2", "['y'+str(seed)] * 2",
+            oracle=faulty,
+            invariant="def violation(p): return 'bad' if p[1]>10 and '9' in p[0] else None",
+            reconsideration=REFERENCE, assessment={"witness": "case_0"}, blind_prediction="2",
+        )
+        self.assertEqual(result["reference"]["pilot_witness"], "case_0")
+        self.assertEqual(result["reference"]["status"], "replaced")
+        self.assertEqual(result["outcome"], "confirmed")
+        calls = self.client.complete.call_args_list
+        self.assertNotIn("verified_output", calls[-2].args[0].response_schema["properties"])
+        self.assertEqual(json.loads(calls[-2].args[0].prompt)["cases"], [["z", "9", "z", "9"]])
+        witness = json.loads(calls[-2].args[0].prompt)["cases"][0]
+        self.assertEqual(json.loads(calls[-1].args[0].prompt), {"goal": GOAL, "input": witness})
+        groups = json.loads((self.root / "confirmation/cases.json").read_text())["groups"]
+        self.assertTrue(all(witness not in group for group in groups.values()))
 
     def test_shared_contradiction_can_guide_one_fresh_implementation_from_the_check(self):
         wrong = "def reference(data): return 42 if 'z' in data else len(set(data))"
