@@ -799,7 +799,10 @@ class ConfirmationTests(unittest.TestCase):
         )
         self.assertEqual(result["reference"]["status"], "unresolved")
         self.assertNotIn("pilot_witness", result["reference"])
-        self.assertEqual(self.client.complete.call_count, 6)
+        self.assertEqual(result["contrasts"], {"ordinary": ["declined"]})
+        prompts = [json.loads(c.args[0].prompt) for c in self.client.complete.call_args_list]
+        self.assertEqual(len(prompts), 7)
+        self.assertFalse(any(set(prompt) == {"goal", "input"} for prompt in prompts))
         self.assertEqual(result["outcome"], "held")
 
     def test_cannot_choose_an_echo_of_the_grader_without_a_verified_witness(self):
