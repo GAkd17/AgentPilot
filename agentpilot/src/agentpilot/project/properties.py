@@ -73,6 +73,20 @@ def _check_pairs(image, source, pairs, mode):
     return violations
 
 
+def grounded_requirement(goal, response):
+    """Keep the exact user passage. Allow one pair of surrounding quotation marks."""
+    if not response["finding"].strip():
+        return ""
+    clause = response["requirement"].strip()
+    if clause in goal:
+        return clause
+    if len(clause) > 2 and clause[0] + clause[-1] in ('""', "''", "“”", "‘’"):
+        inner = clause[1:-1].strip()
+        if inner in goal:
+            return inner
+    return ""
+
+
 def refutes(client, model, path, image, goal, revised, disputed):
     """Every contested value must fail the property, and every revision must pass."""
     proof, _ = ask(
@@ -80,12 +94,7 @@ def refutes(client, model, path, image, goal, revised, disputed):
         {"goal": goal, "unlabeled_inputs": [revised[i][0] for i in disputed]},
         ("requirement", "finding", "invariant"),
     )
-    clause = proof["requirement"].strip()
-    if clause not in goal and len(clause) > 2 and clause[0] + clause[-1] in ('""', "''", "“”"):
-        clause = clause[1:-1].strip()
-    if not (
-        clause and clause in goal and proof["finding"].strip() and proof["invariant"].strip()
-    ):
+    if not grounded_requirement(goal, proof) or not proof["invariant"].strip():
         return False
     pairs = {(i, "revised"): [x, y] for i, (x, y) in enumerate(revised)}
     for i, values in disputed.items():

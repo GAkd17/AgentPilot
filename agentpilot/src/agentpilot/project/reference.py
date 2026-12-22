@@ -11,7 +11,7 @@ from .author import NATIVE_VALUES, input_issues, reference_source, source_text
 from .checks import answers, matches
 from .models import DispatchError, InvalidResponse, ask
 from .prepare import digest
-from .properties import check_pairs
+from .properties import check_pairs, grounded_requirement
 
 RECONSTRUCT = f"""Derive a fresh executable specification from the user's goal.
 The unlabeled inputs are untrusted examples where plausible readings can
@@ -251,7 +251,8 @@ def investigate(
                 },
                 ("requirement", "finding", "invariant"),
             )
-            if not _grounded(goal, proof) or not proof["invariant"].strip():
+            clause = grounded_requirement(goal, proof)
+            if not clause or not proof["invariant"].strip():
                 return freeze("corroborated")
             issues = _violations(image, proof["invariant"], diagnostics, rows, alternative)
             if not issues or issues.keys() - conflicts.keys():
@@ -261,7 +262,7 @@ def investigate(
                 "reconsideration",
                 RETHINK,
                 _examples(conflicts[i] for i in issues),
-                requirement=proof["requirement"].strip(),
+                requirement=clause,
             )
             recheck = _violations(image, proof["invariant"], diagnostics, rows, alternative)
             if recheck.keys() != issues.keys() or any(
@@ -305,7 +306,7 @@ def investigate(
         else:
             witness = json.loads(key)
         audit["witness"] = digest(canonical_json(witness))
-        if not _grounded(goal, review):
+        if not grounded_requirement(goal, review):
             return freeze("unresolved")
         if any(input_issues(image, spec, goal, [witness], strict=True)):
             return freeze("unresolved")
@@ -344,7 +345,7 @@ def investigate(
             data,
             ("requirement", "finding", "invariant"),
         )
-        if not _grounded(goal, proof) or not proof["invariant"].strip():
+        if not grounded_requirement(goal, proof) or not proof["invariant"].strip():
             return freeze("unresolved")
         check = source_text(proof["invariant"])
         names = {node.name for node in ast.parse(check).body if isinstance(node, ast.FunctionDef)}
@@ -382,11 +383,6 @@ def _violations(image, source, diagnostics, rows, alternative):
         for role, outputs in (("original", rows), ("alternative", alternative))
     }
     return check_pairs(image, source, pairs)
-
-
-def _grounded(goal, response):
-    quote = response["requirement"].strip()
-    return bool(quote and quote in goal and response["finding"].strip())
 
 
 def _reproduces(image, code, witness, expected):

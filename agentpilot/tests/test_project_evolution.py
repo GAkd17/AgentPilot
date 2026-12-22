@@ -18,7 +18,7 @@ from agentpilot.project.calibration import Calibration, Rejected, Revision, inpu
 from agentpilot.project.evidence import Census
 from agentpilot.project.models import DispatchError
 from agentpilot.project.prepare import digest, prepare
-from agentpilot.project.properties import refutes
+from agentpilot.project.properties import grounded_requirement, refutes
 from agentpilot.project.proposals import (
     Proposal,
     investigate,
@@ -423,6 +423,15 @@ class EvolutionTests(unittest.TestCase):
                     [(["ONE", "one"], 2)], {0: [1]},
                 )
                 self.assertEqual(result, accepted)
+
+    def test_citation_prefers_literal_quotes_and_never_strips_nested_markup(self):
+        proof = {"finding": "Keep the literal string.", "requirement": '"unique words"'}
+        goal = 'Print "unique words"'
+        self.assertEqual(grounded_requirement(goal, proof), '"unique words"')
+        self.assertEqual(grounded_requirement(GOAL, proof), "unique words")
+        self.assertFalse(grounded_requirement(goal, proof | {"finding": ""}))
+        for invalid in ('“"unique words"”', "‘unique’ ‘words’", '" "', '"unique words”'):
+            self.assertFalse(grounded_requirement(GOAL, proof | {"requirement": invalid}))
 
     def test_repair_cannot_turn_into_a_task_training_on_a_disputed_grade(self):
         ctx = self.context(WEAK)

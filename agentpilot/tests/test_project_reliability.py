@@ -157,6 +157,7 @@ class ConfirmationTests(unittest.TestCase):
         assessment=None,
         blind_prediction=None,
         invariant="",
+        citation="unique words",
         reconsideration=None,
         exposed=(),
         supplement="",
@@ -194,7 +195,7 @@ class ConfirmationTests(unittest.TestCase):
             if "cases" in data:
                 if "invariant" in request.response_schema["properties"]:
                     return receipt({
-                        "requirement": "unique words",
+                        "requirement": citation,
                         "finding": "Count the distinct input words.",
                         "invariant": invariant,
                     })
@@ -670,7 +671,7 @@ class ConfirmationTests(unittest.TestCase):
         result = self.compare(
             "['z',str(seed)] * 2", "['y'+str(seed)] * 2",
             oracle=faulty, reconstruction=faulty, invariant=invariant,
-            reconsideration=REFERENCE, assessment={},
+            reconsideration=REFERENCE, assessment={}, citation='"unique words"',
         )
         self.assertEqual(result["outcome"], "confirmed")
         info = result["reference"]

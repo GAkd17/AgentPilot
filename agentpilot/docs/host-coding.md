@@ -431,7 +431,10 @@ to older cases. Ambiguity rejects the revision. If a hand calculation instead
 selects an older answer, one further request sees only the goal and the
 unlabeled disputed inputs. The same independent checker used for control
 disputes can reconstruct the complete result or prove a necessary property.
-Its citation must match a contiguous passage of the goal. To resolve the
+Its citation must match a contiguous passage of the goal. Both this check
+and terminal reference review preserve literal quotes in the goal. If a
+citation has no exact match, they can remove a single matching pair of
+quotation marks and check the enclosed text verbatim. To resolve the
 conflict the property must refute every disputed old
 answer, flag no revised public answer and repeat in reverse order. Otherwise
 the correction is rejected. The two independent executions and private
