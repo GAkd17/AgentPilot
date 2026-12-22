@@ -31,6 +31,7 @@ from openspace.tools.web_search_tool import (
     DuckDuckGoHTMLSearchProvider,
     KeenableSearchProvider,
     MAX_SEARCH_USES,
+    SearchApiSearchProvider,
     SerpAPISearchProvider,
     TavilySearchProvider,
     WebSearchProvider,
@@ -267,6 +268,8 @@ def _build_search_provider(
         return KeenableSearchProvider(max_results=max_results)
     if normalized in {"serpapi", "serp"}:
         return SerpAPISearchProvider(max_results=max_results)
+    if normalized == "searchapi":
+        return SearchApiSearchProvider(max_results=max_results)
     if normalized in {"duckduckgo", "ddg"}:
         return DuckDuckGoHTMLSearchProvider(max_results=max_results)
     raise ValueError(f"Unknown web search provider configured for WebSession: {name}")
