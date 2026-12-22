@@ -164,6 +164,27 @@ class ProjectTests(unittest.TestCase):
         self.assertIn("private", suite.tasks[1].validation)
         self.assertNotIn("private", str(suite.development))
 
+    def test_generated_examples_count_repeated_inputs_once_before_pairing(self):
+        rows = [["first", {"a": 1, "b": 2}], ["alias", {"b": 2, "a": 1}], ["other", []]]
+        self.assertEqual(author._development(rows), [rows[0], rows[2]])
+        with self.assertRaisesRegex(ValueError, "two independent"):
+            author._development(rows[:2])
+        with self.assertRaisesRegex(ValueError, "dimension"):
+            author._development([*rows, ["", []]])
+
+    def test_truncated_adapter_restarts_with_a_compact_public_draft(self):
+        client = Mock()
+        client.complete.side_effect = [
+            receipt({}, raw_finish_reason="length"),
+            receipt({"source": BASE, "contract": CONTRACT, "blocked": "none"}),
+        ]
+        author.author(
+            client, "model", self.root, "adapter", author.ADAPTER, {"goal": GOAL}, lambda s: s
+        )
+        retry = json.loads(client.complete.call_args.args[0].prompt)
+        self.assertIn("distinct inputs", retry["instruction"])
+        self.assertNotIn("previous_source", retry)
+
     def test_two_implementations_can_detect_a_bad_model_control(self):
         client = Mock()
         client.complete.return_value = receipt({"source": "def reference(x): return len(set(x))"})
@@ -393,6 +414,23 @@ class ProjectTests(unittest.TestCase):
         issue, = author.interface_issues("image", spec, GOAL, values, [{"answer": 1}])
         self.assertIn("input must be array, observed object", issue)
 
+    def test_unreadable_interface_is_redrafted_once_without_proposed_data(self):
+        for succeeds in (True, False):
+            folder = self.root / str(succeeds)
+            folder.mkdir()
+            client = Mock()
+            truncated = receipt({}, raw_finish_reason="length")
+            client.complete.side_effect = [truncated, receipt(COMPATIBLE) if succeeds else truncated]
+            if succeeds:
+                spec = author.interface_spec(client, "model", folder, GOAL, proposed_inputs=[["x"]])
+                self.assertEqual(spec, COMPATIBLE)
+            else:
+                with self.assertRaises(InvalidResponse):
+                    author.interface_spec(client, "model", folder, GOAL)
+            self.assertEqual(client.complete.call_count, 2)
+            self.assertEqual(json.loads(client.complete.call_args.args[0].prompt), {"goal": GOAL})
+            self.assertTrue((folder / "interface-retry.json").is_file())
+
     def test_repeated_invalid_type_citation_never_authorizes_an_interface(self):
         client = Mock()
         client.complete.side_effect = [
@@ -544,10 +582,12 @@ class ProjectTests(unittest.TestCase):
         client.complete.side_effect = [
             receipt({"source": BASE, "contract": CONTRACT, "blocked": "none"}),
             receipt({}, raw_finish_reason="length"),
+            receipt({}, raw_finish_reason="length"),
         ]
         with self.assertRaises(InvalidResponse):
             prepare(**args, generate_missing=True)
-        self.assertEqual(client.complete.call_count, 2)
+        self.assertEqual(client.complete.call_count, 3)
+        self.assertEqual(json.loads(client.complete.call_args.args[0].prompt), {"goal": GOAL})
 
     def test_no_handoff_for_missing_resources(self):
         args = self.inputs()

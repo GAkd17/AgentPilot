@@ -28,7 +28,8 @@ from .reliability import SIGN_LEVEL, sign_probability
 DRAWS = 256
 BLOCK = 128
 SAMPLER = """Design an independent blind workload from the original user request.
-Use the public contract for the exact JSON interface. Return short Python 3.12
+Derive all semantic constraints from the goal. Use the contract to fill in
+missing JSON interface details only. Return short Python 3.12
 stdlib source defining generate(seed). Each call returns exactly ONE native input
 to solve, without a label, answer or extra wrapper. Preserve the top-level type
 and field names. The host calls generate with many independent integer seeds.
@@ -46,7 +47,8 @@ WORKLOADS = {
     "ordinary": """Model real everyday usage of the requested application. Choose
 a varied, representative distribution. Make related records interact, as they do
 in a real workflow. Prefer meaningful sequences of related events over isolated
-records. Exercise decision rules by creating several eligible options together,
+records. Vary the underlying decisions, not just identifiers or magnitudes.
+Exercise decision rules by creating several eligible options together,
 with realistic repeats, ties, and changes to the same state over time.""",
     "stress": """Try to falsify plausible shortcuts in an implementation. Identify
 different ways an apparently good solution might fail. Sample scenarios near the
@@ -55,7 +57,9 @@ triggering condition deliberately, then randomize its surroundings. Work
 backwards from an output where two plausible rules would disagree. Force the
 prerequisites for that decision in the code. When there are multiple criteria,
 make earlier ones tie so later ones matter, and make a tempting choice wrong.
-Ensure changes survive to the observable output. Stay within the user's domain.""",
+Ensure changes survive to the observable output. Construct several different
+ways to reach a decision. Check that changing the seed changes relationships
+and outcomes, including which rule decides. Stay within the user's domain.""",
 }
 CONTRAST = """
 Two anonymous implementations differ on the supplied public inputs. Neither

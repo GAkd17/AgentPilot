@@ -43,6 +43,15 @@ Define these functions in the 'source' field using these exact names:
   Only test behavior defined by the user or logically implied by the contract.
 - development(): return a list of (dimension_string, input) PAIRS. One realistic input
   per pair. Allocate the number of pairs by coverage and the user's priorities.
+  Write one compact list. Use a short identifier for each dimension. Combine
+  related decisions in a single example. Prefer the smallest example that can
+  disprove a shortcut. Use expressions or loops for repeated data. Never list
+  all permutations, trace steps or spelling variations.
+  Test the meaning of each dimension before naming it. Construct two plausible
+  procedures that obey different parts of the request. Work backwards from a
+  decision on which they disagree. Trace both through the final output. If the
+  difference disappears, change the input. Make competing rules pull in
+  opposite directions and let earlier choices affect later possibilities.
   Reuse one dimension name for variants of the same underlying failure family. Use at
   least two distinct inputs. Prefer cases that reveal different plausible mistakes,
   including interactions across requirements. Keep each failure interpretable. Stop
@@ -71,8 +80,8 @@ the corresponding quote empty for "any". No paraphrases."""
 
 INTERFACE = BOUNDARY + """
 
-Independently audit the input domain. In preconditions list the user's exact
-clauses that specify which inputs may occur. Read the entire request, including
+Independently audit the input domain. In preconditions give only short exact
+quotes that restrict inputs. Omit explanations and output rules. Read the entire request, including
 later qualifications, bounds on derived values, and constraints on sequences.
 Distinguish a guarantee about legal input from an error the function must handle.
 Consider what can be checked locally from the data, without solving the task.
@@ -274,6 +283,13 @@ def author(client, model, folder, role, instruction, data, validate, *, as_refer
             if attempt == 2:
                 raise
             data = {**original, "preparation_error": str(exc)}
+            if role == "adapter":
+                data["instruction"] = (
+                    "Start over. Keep the implementation and contract concise. "
+                    "Choose a minimal set of distinct inputs covering the most "
+                    "consequential interactions. Write development() as one short "
+                    "return statement. Further coverage can be explored later."
+                )
             continue
         if response.get("blocked", "none").strip().lower() not in ("none", ""):
             raise ValueError(response["blocked"])
@@ -353,11 +369,19 @@ def interface_spec(client, model, folder, goal, *, proposed_inputs=()):
     if proposed_inputs:
         data["proposed_inputs"] = proposed_inputs
     fields = ("input_type", "input_quote", "output_type", "output_quote")
-    spec, _ = ask(
-        client, model, folder / "interface.json",
-        DOMAIN_REVIEW if proposed_inputs else INTERFACE, data,
-        (*fields, "preconditions", "input_check"),
-    )
+    review_fields = (*fields, "preconditions", "input_check")
+    try:
+        spec, _ = ask(
+            client, model, folder / "interface.json",
+            DOMAIN_REVIEW if proposed_inputs else INTERFACE, data, review_fields,
+        )
+    except InvalidResponse:
+        # A completed but unreadable answer supplies no evidence. Start once
+        # from the goal alone, before sampling. Dispatch errors must propagate.
+        spec, _ = ask(
+            client, model, folder / "interface-retry.json",
+            BOUNDARY + "\n\n" + REPAIR_DOMAIN, {"goal": goal}, review_fields,
+        )
     # A concrete type with a missing citation is an incomplete review. Resolve
     # just those sides once, without showing the model the disputed examples.
     unresolved = [s for s in ("input", "output") if not _grounded(spec, s, goal)]
@@ -780,6 +804,19 @@ def pair_cases(image, goal, base, contract, dev, folder, model, client, *, spec=
     return base + "\n\ndef tasks():\n    return " + pformat(rows, width=96) + "\n"
 
 
+def _development(rows):
+    """One public input can exercise several mechanisms but supplies only one pair."""
+    if not isinstance(rows, list) or any(not isinstance(r, list) or len(r) != 2 for r in rows):
+        raise ValueError("development() must return [dimension, input] pairs")
+    distinct = {}
+    for dimension, value in rows:
+        require_text(dimension, "dimension")
+        distinct.setdefault(canonical_json(value), [dimension, value])
+    dev = list(distinct.values())
+    check_inputs(dev)
+    return dev
+
+
 def prepare_inputs(image, goal, program, adapter, folder, model, client):
     if adapter is None:
         request = {"goal": goal}
@@ -792,13 +829,10 @@ def prepare_inputs(image, goal, program, adapter, folder, model, client):
                 request.update(hint)
 
         def check(source):
-            contract, dev = invoke(image, source, "development")
-            if not isinstance(dev, list) or any(not isinstance(r, list) or len(r) != 2 for r in dev):
-                raise ValueError("development() must return [dimension, input] pairs")
-            check_inputs(dev)
+            contract, rows = invoke(image, source, "development")
+            dev = _development(rows)
             results = answers(image, source, "reference", [x for _, x in dev])
             for (dimension, value), result in zip(dev, results, strict=True):
-                require_text(dimension, "dimension")
                 if "error" in result:
                     raise ValueError(
                         f"reference failed for {dimension} with {value!r}: {result['error']}. "

@@ -9,6 +9,7 @@ from agentpilot.app.runtime_config import load_app_config
 from agentpilot.domain.common import canonical_json, require_text, utc_now
 
 from .author import prepare_inputs
+from .coverage import unscored_inputs
 from .models import provider, save
 from .repository import ENTRY, Repository
 from .sandbox import resolve_image
@@ -68,7 +69,7 @@ snapshot = "{identity}"
 
 def prepare(
     *, goal, program, adapter, output, model, generate_missing=False, _parent_snapshot=None,
-    _screen_feedback=None,
+    _screen_feedback=None, _coverage=(),
 ):
     goal = require_text(goal, "goal")
     model = require_text(model, "model")
@@ -111,6 +112,10 @@ def prepare(
         "baseline": baseline,
         "measured_at": utc_now(),
     }
+    if generated and snapshot["screen_feedback"] and _coverage:
+        examples = unscored_inputs(_coverage, suite, controls)
+        if examples:
+            snapshot["unscored_inputs"] = examples
     identity = digest(canonical_json(snapshot))
     save(evaluation / "snapshot.json", snapshot)
     (root / "execution").mkdir()

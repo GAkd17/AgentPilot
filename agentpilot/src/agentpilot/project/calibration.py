@@ -35,6 +35,7 @@ from .proposals import (
     CORRECTIONS,
     MUTANT,
     PAIR,
+    RECONSIDER,
     REGRESSION,
     REVIEW,
     SIMULATE,
@@ -107,6 +108,7 @@ class Calibration:
     simulation: str | None = field(default=None, init=False)
     simulation_failed: bool = field(default=False, init=False)
     unresolved: dict = field(default_factory=dict, init=False)
+    withdrawal: str = field(default="", init=False)
 
     @property
     def public(self):
@@ -296,6 +298,7 @@ class Calibration:
                 yield self.simulation
             yield self.witness("audit", WITNESS, proposal.requirement, examples)
 
+        reproduced = True
         for source in sources():
             rows = answers(self.image, source, "reference", examples)
             probes = [
@@ -307,7 +310,40 @@ class Calibration:
             ]
             if probes:
                 return source, probes
+            reproduced &= all("answer" in row for row in rows)
+        if not reproduced:
+            raise Rejected("Independent execution could not verify every public target.")
+        if proposal.explicit_global_hold and proposal.audit:
+            self.withdrawal = self.reconsider(proposal, examples, observed)
         raise Rejected("Independent execution reproduced the public targets.")
+
+    def reconsider(self, proposal, examples, observed):
+        """A reproduced answer alone cannot lift a hold or change an evaluation."""
+        protected = protected_inputs(self.suite, self.controls)
+        if any(canonical_json(x) in protected for x in examples):
+            return ""
+        cases = {f"case_{i}": x for i, x in enumerate(examples)}
+        try:
+            response, _ = ask(
+                self.client, self.model, self.folder / "reconsider.json", RECONSIDER,
+                {"goal": self.suite.goal, "concern": proposal.reason, "cases": cases},
+                ("trust", "requirement", "finding", *cases),
+            )
+            clause = response["requirement"].strip()
+            if (
+                response["trust"].strip() == "use"
+                and clause and clause in self.suite.goal
+                and all(
+                    matches(row, json.loads(response[k]))
+                    for k, row in zip(cases, observed, strict=True)
+                )
+            ):
+                return response["finding"].strip()
+        except DispatchError:
+            raise
+        except (TypeError, ValueError):
+            pass
+        return ""
 
     def review_corrections(self, updated):
         """Blindly check every changed public answer, including incidental changes."""

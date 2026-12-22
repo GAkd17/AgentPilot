@@ -9,6 +9,7 @@ from pathlib import Path
 from agentpilot.app.runtime_config import load_app_config
 from agentpilot.domain.common import canonical_json, require_text
 from agentpilot.evaluation.open_ended import Suite
+from agentpilot.policy.memory.summarizer import MemorySummaryExhausted
 
 from .alternatives import Alternative, alternatives, reassess
 from .calibration import Calibration, Rejected
@@ -75,7 +76,7 @@ class Project:
     def run_id(self):
         return "project-" + self.config.environment.settings["snapshot"][:12]
 
-    def fork(self, folder, source, binding, suite, *, screen_feedback=None):
+    def fork(self, folder, source, binding, suite, *, screen_feedback=None, coverage=()):
         # New private Git seed, SQLite store, policy scope and frozen plan.
         folder.mkdir()
         program = folder / "initial.py"
@@ -90,6 +91,7 @@ class Project:
             model=self.model,
             _parent_snapshot=self.snapshot,
             _screen_feedback=screen_feedback,
+            _coverage=coverage,
         )
         next_project = Project.read(payload["config"])
         if (
@@ -372,6 +374,8 @@ def _review(
     except Rejected as exc:
         if context.unresolved:
             decision["unresolved"] = context.unresolved
+        if context.withdrawal:
+            decision.update(trust="use", prior_trust="hold", withdrawal=context.withdrawal)
         return decision | {"status": "rejected", "feedback": str(exc)}, None
     except (ValueError, SyntaxError, TypeError) as exc:
         if isinstance(exc, InvalidExtension):
@@ -482,12 +486,16 @@ def evolve(
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
     client = provider() if mode != "fixed" else None
     image = seed.snapshot["image"]
+    coverage = ()
+    if mode in ("both", "evaluator") and seed.snapshot.get("evaluation_origin") == "generated":
+        coverage = explore(client, model, root / "coverage", seed)
     project = seed.fork(
         root / "v0",
         seed.source,
         seed.binding,
         seed.suite,
         screen_feedback=mode != "fixed",
+        coverage=coverage,
     )
     best = digest(project.source)
     archive = {best: project.source}
@@ -504,16 +512,19 @@ def evolve(
         "versions": [],
     }
     history = []
-    exposed = set()
+    exposed = {canonical_json(x) for x in seed.snapshot.get("unscored_inputs", ())}
+    exposed.update(canonical_json(x) for _, x in coverage)
+    if coverage:
+        report["coverage_inputs"] = len(coverage)
     choices = {}
     selection = Selection(fixed=mode == "fixed")
 
     def checkpoint(status):
         published = best if selection.fixed else report["initial"]
-        # Planning exhaustion is a clean stop before worker dispatch. An
-        # earlier batch may still have a challenger awaiting its one test.
+        # Only a completed earlier batch can supply a challenger when the
+        # final batch never planned an action or failed to update memory.
         terminal = not selection.fixed and status in (
-            "finished", "budget_exhausted", "planning_exhausted"
+            "finished", "budget_exhausted", "planning_exhausted", "summary_exhausted"
         )
         challenger = best
         finalists = archive
@@ -570,11 +581,6 @@ def evolve(
         save(root / "evolution.json", report)
 
     checkpoint("running")
-    coverage = ()
-    if mode in ("both", "evaluator") and seed.snapshot.get("evaluation_origin") == "generated":
-        coverage = explore(client, model, root / "coverage", project)
-        exposed.update(canonical_json(x) for _, x in coverage)
-        report["coverage_inputs"] = len(coverage)
     for index in range(1, batches + 1):
         batch_id = f"batch-{index}"
         if mode != "fixed":
@@ -638,6 +644,7 @@ def evolve(
                             "evaluator_changed",
                             "hypothesis",
                             "reason",
+                            "withdrawal",
                             "status",
                             "feedback",
                             "unresolved",
@@ -662,6 +669,7 @@ def evolve(
                         revision.binding,
                         revision.suite,
                         screen_feedback=True,
+                        coverage=coverage,
                     )
                     version.update(
                         run_id=project.run_id,
@@ -672,7 +680,34 @@ def evolve(
                 checkpoint("running")
                 if decision["status"] != "rejected":
                     break
-        record, visible = _execute(project, batch_id, rounds, archive, scores)
+        try:
+            record, visible = _execute(project, batch_id, rounds, archive, scores)
+        except MemorySummaryExhausted:
+            if selection.fixed:
+                raise
+            # The core marked this batch failed after spending its bounded,
+            # accounted summary attempts. Never mine its edits or resume it.
+            failure = {
+                "batch": batch_id,
+                "run_id": project.run_id,
+                "suite": project.suite.suite_id,
+                "status": "summary_exhausted",
+                "config": str(project.root / "runtime.toml"),
+                "selected": best,
+                "actions": [],
+            }
+            report["batches"].append(failure)
+            if index == batches:
+                checkpoint("summary_exhausted")
+                return report
+            choices = {}
+            project = project.fork(
+                root / f"restart-{index}", archive[best], project.binding, project.suite,
+                screen_feedback=True, coverage=coverage,
+            )
+            failure["restart"] = project.run_id
+            checkpoint("running")
+            continue
         best = selection.select(archive, scores, best, image, project.suite, record)
         record.update(selected=best, scores=dict(scores))
         report["batches"].append(record)

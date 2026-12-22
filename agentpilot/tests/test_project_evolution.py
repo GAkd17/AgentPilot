@@ -638,6 +638,53 @@ class EvolutionTests(unittest.TestCase):
         self.assertEqual(last["unlabeled_inputs"], [["ONE", "one"]])
         self.assertEqual(last["highlighted_clause"], "unique words")
 
+    def test_only_an_explicit_reproduced_retraction_can_release_a_global_hold(self):
+        adapter = ADAPTER.replace('["empty", [], ["private"]]', '["other", ["a", "b"], ["private"]]')
+        project = evolution.Project.read(self.seed(GOOD, adapter))
+        valid = {
+            "trust": "use", "requirement": "unique words",
+            "finding": "I counted duplicates twice.", "case_0": "1", "case_1": "2",
+        }
+        for i, update in enumerate((
+            {}, {"trust": "hold"}, {"case_1": "1"}, {"case_0": "wrong"},
+            {"requirement": "repeated words"}, {"finding": ""}, {"case_1": None},
+        )):
+            folder = self.root / str(i)
+            folder.mkdir()
+            self.client.complete.side_effect = [
+                plan("repair_evaluator", "case-000", "case-001", trust="hold"),
+                receipt({"source": REFERENCE}), receipt({**valid, **update}),
+            ]
+            decision, revision = evolution._review(
+                project, GOOD, self.client, "model", "both", folder, [], False, set(), {}
+            )
+            self.assertIsNone(revision)
+            self.assertEqual(decision["status"], "rejected")
+            self.assertEqual(decision["trust"], "hold" if update else "use")
+            self.assertEqual("withdrawal" in decision, not update)
+            prompt = json.loads(self.client.complete.call_args.args[0].prompt)
+            self.assertEqual(set(prompt), {"goal", "concern", "cases"})
+            self.assertNotIn("private", str(prompt))
+
+    def test_partial_execution_and_local_disputes_cannot_trigger_global_retraction(self):
+        for i, (disputed, code) in enumerate((
+            ((), "def reference(x): return 1 / 0 if len(x) == 3 else len(set(x))"),
+            (("case-000",), REFERENCE),
+        )):
+            ctx = self.context(GOOD)
+            ctx.folder = self.root / str(i)
+            ctx.folder.mkdir()
+            draft = Proposal(
+                "repair_evaluator", "disputed", (), "unique words",
+                (("repeat", ["one", "one", "one"]),), "hold", disputed,
+                explicit_global_hold=not disputed,
+            )
+            self.client.complete.return_value = receipt({"source": code})
+            with self.assertRaises(Rejected):
+                ctx.verify(draft)
+            self.assertFalse(ctx.withdrawal)
+            self.assertFalse((ctx.folder / "reconsider.json").exists())
+
     def test_quote_must_be_in_the_original_goal(self):
         self.client.complete.side_effect = [
             receipt(
@@ -863,6 +910,79 @@ class EvolutionTests(unittest.TestCase):
         differences = prompts[-1]["observed_differences"]
         self.assertEqual(differences["simulation_trials"], ["trial_0"])
         self.assertNotIn("trial_0", differences.get("prediction_trials", []))
+
+    def test_invariant_challenges_unanimous_sweep_without_disclosing_its_origin(self):
+        project = evolution.Project.read(self.seed(WEAK, MIXED))
+        dev = checks.measure("image", WEAK, project.suite.development)
+        ctx = self.context(WEAK, MIXED)
+        ctx.coverage = (("case", ["Ab", "ab"]), ("repeat", ["b", "b"]))
+        invariant = (
+            "def violation(pair):\n"
+            "    xs, n = pair\n"
+            "    if all(len(x) == 2 for x in xs) and len(set(xs)) > n:\n"
+            "        return 'distinct spelling missing'"
+        )
+        self.client.complete.side_effect = [
+            experiment(invariant=invariant), receipt({"source": FOLDED}),
+            finding(probe(["B", "b"], 2)), plan("repair_evaluator", "trial_0"),
+        ]
+        report = investigate(self.client, "model", self.root, project, WEAK, dev, [])
+        self.assertFalse(report["violations"])
+        ctx.simulate(report, explore=True, development=dev)
+        self.assertEqual(report["coverage_trials"], ["trial_0"])
+        self.assertEqual(set(report["violations"]["trial_0"]), {"program", "grader", "simulation"})
+        evolution.reconcile(self.client, "model", self.root, project, WEAK, dev, report)
+        self.assertEqual(report["follow_up"], ["trial_1"])
+        proposal = propose(
+            self.client, "model", self.root, mode="both", goal=GOAL, contract=ctx.contract,
+            source=WEAK, development=dev, history=[], experiment=report,
+        )
+        self.assertEqual(proposal.audit, ctx.coverage[:1])
+        blind, review = [json.loads(c.args[0].prompt) for c in self.client.complete.call_args_list[1:3]]
+        self.assertNotIn("distinct spelling missing", str([blind, review]))
+        self.assertEqual(review["conflicts"], {
+            "trial_0": {"input": ["Ab", "ab"], "alternatives": [{"answer": 1}]}
+        })
+
+    def test_bad_sweep_diagnostic_does_not_hide_contrasts_or_flag_agreements(self):
+        examples = (("equal", ["a", "a"]), ("different", ["Ab", "ab"]))
+        for code in (
+            "def violation(pair): return 1 / 0",
+            "def violation(pair, seen=[]): seen.append(1); return str(len(seen))",
+        ):
+            report = {"invariant": code}
+            coverage.compare("image", examples, WEAK, MIXED, REFERENCE, report)
+            self.assertNotIn("violations", report)
+            self.assertEqual(report["coverage_trials"], ["trial_0"])
+            self.assertEqual(report["trials"]["trial_0"]["prediction"]["dimension"], "different")
+
+    def test_sweep_preserves_other_gaps_when_simulation_conflicts_dominate(self):
+        examples = tuple((str(i), [str(i)]) for i in range(9)) + (("gap", ["Ab", "ab"]),)
+        code = "def reference(data): return 2"
+        report = {}
+        coverage.compare("image", examples, WEAK, ADAPTER, code, report)
+        self.assertEqual(len(report["coverage_trials"]), 6)
+        self.assertIn("gap", [r["prediction"]["dimension"] for r in report["trials"].values()])
+
+    def test_unscored_examples_are_public_compact_and_scoped_to_generated_evolution(self):
+        seed = evolution.Project.read(self.seed())
+        examples = (
+            ("private", ["private"]), ("control", ["x", "x"]),
+            ("scored", ["one", "one"]), ("large", ["z" * 4096]),
+            ("first", ["a", "b"]), ("first", ["c"]), ("second", ["d"]),
+        )
+        for origin, active in (("supplied", True), ("generated", False), ("generated", True)):
+            seed.snapshot["evaluation_origin"] = origin
+            trial = seed.fork(
+                self.root / f"{origin}-{active}", seed.source, seed.binding,
+                seed.suite, screen_feedback=active, coverage=examples,
+            )
+            if active and origin == "generated":
+                self.assertEqual(trial.snapshot["unscored_inputs"], [["c"], ["d"]])
+            else:
+                self.assertNotIn("unscored_inputs", trial.snapshot)
+            self.assertEqual(trial.snapshot["baseline"], seed.snapshot["baseline"])
+            self.assertEqual(trial.suite, seed.suite)
 
     def test_coverage_suppresses_the_entire_batch_on_collision_without_feedback(self):
         project = evolution.Project.read(self.seed())
@@ -1261,6 +1381,55 @@ class EvolutionTests(unittest.TestCase):
         self.assertEqual(report["confirmation"]["reason"], "replicated_gain")
         self.assertEqual(report["selected"], digest(GOOD))
         self.assertEqual(Path(report["program"]).read_text(), GOOD)
+
+    def test_failed_summary_spends_one_batch_and_restarts_from_the_trusted_seed(self):
+        config = self.seed()
+        self.client.complete.side_effect = [
+            finding(), plan("continue_program_rsi"), finding(), plan("continue_program_rsi"),
+        ]
+        with patch.object(evolution, "run_batch", side_effect=[
+            evolution.MemorySummaryExhausted("invalid"), self.batch(),
+        ]) as run:
+            report = evolution.evolve(
+                config=config, output=self.root / "restart", mode="both", batches=2
+            )
+        self.assertEqual(run.call_count, 2)
+        first, second = report["batches"]
+        self.assertEqual(first["status"], "summary_exhausted")
+        self.assertEqual(first["actions"], [])
+        self.assertEqual(first["restart"], second["run_id"])
+        self.assertNotEqual(first["run_id"], second["run_id"])
+        self.assertEqual(first["suite"], second["suite"])
+        self.assertEqual(report["selected"], digest(PROGRAM))
+        self.assertEqual(report["status"], "budget_exhausted")
+        self.assertEqual(report["versions"], [])
+
+    def test_final_summary_failure_only_confirms_earlier_eligible_edits(self):
+        config = self.seed()
+        self.client.complete.side_effect = [
+            finding(), plan("continue_program_rsi"), plan("continue_program_rsi"),
+            *confirmation_drafts(),
+        ]
+
+        def run(project, batch_id, rounds, archive, scores):
+            if batch_id == "batch-1":
+                archive[digest(GOOD)] = GOOD
+                scores[digest(GOOD)] = {"development": 2, "comparison": 2}
+                return {"status": "policy_updated"}, []
+            raise evolution.MemorySummaryExhausted("invalid")
+
+        with patch.object(evolution, "_execute", side_effect=run):
+            report = evolution.evolve(
+                config=config, output=self.root / "summary", mode="both", batches=2
+            )
+        self.assertEqual(report["status"], "summary_exhausted")
+        self.assertEqual(report["confirmation"]["reason"], "replicated_gain")
+        self.assertEqual(report["selected"], digest(GOOD))
+        with (
+            patch.object(evolution, "run_batch", side_effect=evolution.MemorySummaryExhausted()),
+            self.assertRaises(evolution.MemorySummaryExhausted),
+        ):
+            evolution.evolve(config=config, output=self.root / "fixed", batches=2)
 
     def test_dispatch_failure_never_publishes_the_provisional_candidate(self):
         config = self.seed()
@@ -1854,9 +2023,11 @@ class EvolutionTests(unittest.TestCase):
             )
 
         self.assertEqual(request("hold case-000 case-000").disputed, ("case-000",))
+        self.assertTrue(request("hold").explicit_global_hold)
         for trust in ("hold trial_0", "hold case-000 case-999"):
             p = request(trust)
             self.assertEqual((p.trust, p.disputed), ("hold", ()))
+            self.assertFalse(p.explicit_global_hold)
         with self.assertRaises(ValueError):
             request("use case-000")
 

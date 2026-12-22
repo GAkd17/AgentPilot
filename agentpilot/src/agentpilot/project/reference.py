@@ -336,10 +336,7 @@ def _violations(image, source, diagnostics, rows, alternative):
         for i, (value, _) in diagnostics.items()
         for role, outputs in (("original", rows), ("alternative", alternative))
     }
-    issues = check_pairs(image, source, pairs)
-    if issues and issues != check_pairs(image, source, dict(reversed(pairs.items()))):
-        raise ValueError("Unstable property")
-    return issues
+    return check_pairs(image, source, pairs)
 
 
 def _grounded(goal, response):

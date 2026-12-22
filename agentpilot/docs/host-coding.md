@@ -122,6 +122,9 @@ agentpilot project prepare \
   The host withholds the supplied implementation from that author. Inspect
   `evaluation/shape.json` for assumptions that slipped into the hint.
   A missing program is generated from the goal and public contract.
+  For generated development inputs, the host keeps the first occurrence
+  of each distinct JSON value before pairing. At least two distinct inputs
+  must remain. Duplicate inputs in a supplied adapter still fail validation.
   Before a generated adapter defines the interface for later
   calls, an independent request uses only the original goal to identify explicit
   top-level JSON types and quotes the relevant passages. If a type lacks a
@@ -155,10 +158,11 @@ agentpilot project prepare \
   Unresolved disagreements stop the handoff. Comparison inputs are then generated
   separately and withheld from the initial program and worker. Check the contract
   and coverage yourself. Different calls to one model can share blind spots.
-* Generation from a goal can make up to 27 preparation calls. Adapter, control,
+* Generation from a goal can make up to 28 preparation calls. Adapter, control,
   comparison, fallback transformation, program and up to two independent reference generators each allow
   three attempts. All adapter drafts share the interface review and optional
-  type clarification. Allow one structural repair, one public challenge to
+  type clarification. A completed but unreadable interface review allows one
+  new request from the goal alone. Allow one structural repair, one public challenge to
   the input check and two development
   review calls. Supplied files skip their generation steps. Supplying only
   a program adds one call to extract the interface hint. The runner has its
@@ -259,11 +263,17 @@ independent check sees the goal and up to four proposed inputs. If every
 input fails that check, the generator can be repaired within its existing
 attempt budget. The check stays fixed. Accepted examples stay outside new private pairs
 and the terminal sample, including when every implementation agrees.
+The frozen snapshot can include `unscored_inputs` for the program proposer
+and worker. The host selects one short input per dimension within a 4,096
+character budget and excludes controls and both scored splits. No dimensions,
+predictions or verdicts accompany these inputs. They cannot earn policy credit.
 
 In each review a blind simulation can expose disagreements on these inputs
 even without hand-written trials. Up to six contrasts appear in
 `coverage_trials`, with one compact example per dimension and type of
-disagreement. These rows have no predicted label. The simulation, program
+disagreement. The host alternates between challenged agreements, grader
+conflicts and program misses so one kind of evidence cannot fill every slot.
+These rows have no predicted label. The simulation, program
 and grader can all be wrong. Only a verified proposal can change the suite.
 
 The proposer also designs a small experiment from the goal, incumbent code,
@@ -274,15 +284,20 @@ predicted equalities. These are hypotheses. A prediction can itself be wrong.
 
 The proposer can also supply a short `violation(pair)` function or leave
 `invariant` empty. The function receives one `[input, output]` pair at a time
-from development or the initial public trials. It can check a necessary
+from development, the initial public trials or the generated coverage inputs.
+It can check a necessary
 property, such as whether a reported allocation conserves the available total.
-Equal pairs share a result. A failure can trigger a blind simulation of the
+Equal pairs share a result. A finding must repeat in reverse input order.
+If a check fails on the wider coverage set, ordinary disagreements remain
+available. A failure can trigger a blind simulation of the
 trials even when the prediction, program and evaluator all agree. The proposer
 can also request this independently with `simulate` set to `yes`. The simulation
 uses the original goal and unlabeled examples. It also runs against the public
 development set. A discrepancy there can trigger investigation even when the
 program matches the existing label. Only distinct answers are shown to the
-independent diagnosis, without roles or vote counts. A failed control allows another
+independent diagnosis, without roles or vote counts. A challenged agreement
+can appear as a single alternative for independent derivation.
+A failed control allows another
 draft within the same three attempts without revealing the control.
 An invariant supplies evidence only. The proposer may dispute it, and the
 host still requires the usual checks for any change to the evaluator.
@@ -335,7 +350,7 @@ eligible public IDs for the same action. For a malformed, nonempty task
 addition with no trial IDs available, the proposer can instead supply one
 concrete public example, or decline. The input must be new and undergoes
 the full independent checks before it can enter the suite.
-Unscored trials never go to the program worker.
+The program worker never receives these trial results.
 New probes need independent review and an executable reference. A separate request
 creates comparison inputs distinct from the public trials and development set.
 Before measurement, the author can replace malformed values or duplicates.
@@ -410,6 +425,15 @@ changes the public target. A malformed task or repair request with an explicit
 hold. See `preserve_trust` on rejected requests. An invalid trust declaration
 still triggers a global hold. The host uses measured differences to select a
 working seed without asking a model to vote on the two programs.
+
+When the proposer explicitly requests a global hold and an audit by public
+input ID, a complete independent reproduction of every questioned answer
+allows one reconsideration. The proposer receives its concern, the original
+goal and the public inputs. To withdraw it must choose `use`, cite a passage
+from the goal, explain the error and independently reproduce every answer.
+The rejected correction remains rejected. The host records `prior_trust`
+and `withdrawal`. Incomplete execution, an invalid ID or a localized hold
+cannot use this path. Publication still requires fresh confirmation.
 
 **Learning.** Newly prepared generated evaluations and open-mode versions
 record `screen_feedback` in their snapshots. The host reruns each parent and
@@ -579,7 +603,9 @@ Each review may involve paid calls for experiments, simulation, conflict resolut
 decisions, new code, checks and controls. Allow for one initial coverage
 generator with up to two repairs, an input check with optional type clarification
 and a blind simulation per review when coverage inputs are available. The
-generator and its public inputs are recorded in `coverage/`. Allow for an optional generator
+generator and its public inputs are recorded in `coverage/`. Each independent
+interface review can redraft an unreadable response once. A reproduced
+correction request can add one reconsideration. Allow for an optional generator
 with up to two repairs when searching against a simulation,
 comparison retries, an input transformation with up to two repairs, a probe restatement when
 needed and a separate interface review with optional type clarification on
@@ -618,6 +644,13 @@ The status `budget_exhausted` means the batch limit was reached.
 `planning_exhausted` means the planner exhausted its attempts before
 dispatching the next batch. Open-ended runs still apply the single terminal
 comparison to an eligible earlier candidate. The status stays unchanged.
+In open modes, `summary_exhausted` records a failed batch after the bounded
+memory summary attempts are spent. Its measurements remain in the failed
+workspace for diagnosis. The host discards its edits, spends that batch
+and uses any remaining budget in a fresh workspace seeded from the last
+trusted program and frozen evaluation. At the limit only eligible earlier
+candidates can enter the single terminal comparison. Interrupted requests
+or unresolved accounting still stop execution.
 Check `confirmation` and `selected` for the delivery decision. Verify actual
 paired measurements and skipped actions separately. Each inner batch supports
 the normal core resume command using its own config and batch ID. Automatic
