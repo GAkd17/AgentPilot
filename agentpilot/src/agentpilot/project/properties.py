@@ -21,6 +21,31 @@ and the claimed result. Replay the relevant local decisions when needed.
 The property must generalize to unseen inputs. Never match examples, rely on
 call order or use I/O. Abstain with empty fields if interpretation is uncertain."""
 
+CHECK_CONTROL = """Build a small executable checker for claimed outputs, independent of other
+implementations. The unlabeled inputs are untrusted examples. Use the user's
+original goal as the only behavioral specification. Several different values
+may satisfy every type, shape, range and conservation check. Your checker
+must be able to expose a plausible but semantically wrong value too.
+
+Work backwards from the exact value the caller observes. For every part of
+the result, list the facts that make it present and derive the value it must
+have at the instant it is requested. Trace what can change, survive or cease
+to matter at each decision, including the final conversion to the output.
+Use a literal step-by-step calculation where possible. Distinguish restrictions
+on intermediate operations from restrictions on the returned answer.
+Check the terminal value against every qualifying clause in the original
+request. Verify the calculation on a tiny case where two readings differ.
+
+Copy an exact passage of the original goal in requirement. Explain how to
+disprove a wrong value in finding. In invariant provide Python 3.12 stdlib
+code defining violation(pair). Unpack [data, claimed] from pair. For small
+legal inputs reconstruct the expected value independently before comparing
+it to claimed. Return a concise explanation only for an actual contradiction.
+Return None on success or uncertainty. For hard instances check an exact
+component rather than guessing. Never recognize examples, depend on call
+order, use I/O, or report a failure just because of a surprising input.
+If no sound check is possible, leave all fields empty."""
+
 
 def source_text(source):
     lines = source.strip().splitlines()
@@ -58,14 +83,7 @@ def _check_pairs(image, source, pairs, mode):
 
 def refutes(client, model, path, image, goal, revised, disputed, *, controls=False):
     """Every contested value must fail the property, and every revision must pass."""
-    instruction = CHECK_CORRECTION
-    if controls:
-        instruction += """
-Several different wrong answers are possible. A structural check alone
-can accept a wrong result of the right shape. Derive necessary facts about
-the contents independently from the input. Check both the structure and
-those facts, including what must remain unchanged. Use the smallest direct
-calculation that can falsify a plausible value. Abstain when uncertain."""
+    instruction = CHECK_CONTROL if controls else CHECK_CORRECTION
     proof, _ = ask(
         client, model, path, instruction,
         {"goal": goal, "unlabeled_inputs": [revised[i][0] for i in disputed]},
