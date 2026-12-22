@@ -1238,6 +1238,30 @@ class EvolutionTests(unittest.TestCase):
         self.assertEqual((self.root / "conflict/candidate.py").read_text(), WEAK)
         self.assertNotIn("private", self.client.complete.call_args.args[0].prompt)
 
+    def test_exhausted_planning_preserves_one_test_for_the_previous_challenger(self):
+        config = self.seed()
+        self.client.complete.side_effect = [
+            finding(), plan("continue_program_rsi"), plan("continue_program_rsi"),
+            *confirmation_drafts(),
+        ]
+
+        def run(project, batch_id, rounds, archive, scores):
+            if batch_id == "batch-1":
+                archive[digest(GOOD)] = GOOD
+                scores[digest(GOOD)] = {"development": 2, "comparison": 2}
+                return {"status": "policy_updated"}, []
+            return {"status": "planning_exhausted", "actions": []}, []
+
+        with patch.object(evolution, "_execute", side_effect=run) as execute:
+            report = evolution.evolve(
+                config=config, output=self.root / "exhausted", mode="both", batches=3
+            )
+        self.assertEqual(execute.call_count, 2)
+        self.assertEqual(report["status"], "planning_exhausted")
+        self.assertEqual(report["confirmation"]["reason"], "replicated_gain")
+        self.assertEqual(report["selected"], digest(GOOD))
+        self.assertEqual(Path(report["program"]).read_text(), GOOD)
+
     def test_dispatch_failure_never_publishes_the_provisional_candidate(self):
         config = self.seed()
         self.client.complete.side_effect = [

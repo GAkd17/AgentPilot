@@ -32,9 +32,11 @@ Use the public contract for the exact JSON interface. Return short Python 3.12
 stdlib source defining generate(seed). Each call returns exactly ONE native input
 to solve, without a label, answer or extra wrapper. Preserve the top-level type
 and field names. The host calls generate with many independent integer seeds.
-Use a local random.Random(seed) and compact loops. Vary combinations of related
-values, length, order and interactions. Satisfy all preconditions by construction,
-including intermediate states. For each generated field check the actual values
+Use a local random.Random(seed). Build a small pool of related values and
+reuse them in different roles so their relationships affect the result.
+Generate repetitions and sequences with loops. Never enumerate a catalog of
+literal values. Vary length, order and interactions. Satisfy all preconditions
+by construction, including intermediate states. For each field check the values
 your code constructs against the exact user wording. Check every branch with
 nontrivial inputs. Avoid relying on empty or degenerate cases for validity.
 Keep each instance small. No comments, external
@@ -58,7 +60,7 @@ Ensure changes survive to the observable output. Stay within the user's domain."
 CONTRAST = """
 Two anonymous implementations differ on the supplied public inputs. Neither
 is authoritative. Identify the decision that could cause that difference.
-Construct fresh realistic situations that test the same assumption by other
+Construct fresh realistic situations from scratch that test it by other
 paths. Preserve causal relationships among fields, including ties, while
 varying context and combining constraints. Include nearby cases where the
 opposite choice should be correct. Start from that decision and work backwards
@@ -80,8 +82,8 @@ Infer which relationships make this example interesting. Preserve those
 dependencies by constructing related values together. Change the structure
 and cause of the decision, including the context in which it takes effect.
 Combine it with other rules and try nearby alternatives that could reverse it.
-Make a family of substantially different realistic situations, not copies,
-renamings or padding. Ensure the effect remains observable in the final answer.
+Use loops to build a family of different realistic situations. Avoid lists
+of literals, renamings or padding. Ensure the effect remains observable.
 Check each branch against the full request. Never solve or label the input.
 No I/O, tests, markdown or global state. If no meaningful generalization is
 possible, return empty source. """
@@ -318,8 +320,10 @@ def confirm(client, model, folder, project, original, candidate, exposed):
                     ("source",),
                 )
             except InvalidResponse:
+                # A billed, malformed draft can use the same blind revision
+                # as a failed pilot. An ambiguous dispatch must still stop.
                 history.append("invalid_response")
-                break
+                continue
             code = source_text(reply["source"]).strip()
             if not code:
                 history.append("declined")

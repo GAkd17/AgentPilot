@@ -181,6 +181,8 @@ class ConfirmationTests(unittest.TestCase):
                     return receipt({"source": next(refinements)})
                 return receipt({"source": refinement})
             if "public_differences" in data:
+                if not isinstance(supplement, str):
+                    return supplement
                 return receipt({"source": supplement})
             if "requirement" in data and "unlabeled_inputs" in data:
                 return receipt({"source": reconsideration})
@@ -332,6 +334,25 @@ class ConfirmationTests(unittest.TestCase):
             "goal": GOAL, "contract": CONTRACT, "public_differences": [["one", "one"]],
         })
         self.assertEqual(len(prompts), 6)
+
+    def test_truncated_supplement_uses_only_the_blind_revision(self):
+        result = self.compare(
+            "['u'+str(seed)]", "['v'+str(seed)] * 2",
+            supplement=receipt({}, raw_finish_reason="length"),
+            refinement="def vary(data, seed): return data + [str(seed)]",
+        )
+        self.assertEqual(result["contrasts"], {"ordinary": ["invalid_response", "distinguished"]})
+        self.assertEqual(result["support"], 1 + confirmation.DRAWS)
+        self.assertEqual(self.client.complete.call_count, 6)
+        self.assertEqual(result["outcome"], "confirmed")
+
+    def test_explicitly_declined_supplement_does_not_trigger_revision(self):
+        result = self.compare(
+            "['u'+str(seed)]", "['v'+str(seed)] * 2",
+            supplement="", refinement=AssertionError("declined"),
+        )
+        self.assertEqual(result["contrasts"], {"ordinary": ["declined"]})
+        self.assertEqual(result["reason"], "insufficient_support")
 
     def test_variants_of_one_public_input_are_one_win_even_across_workloads(self):
         result = self.compare(

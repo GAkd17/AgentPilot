@@ -474,8 +474,10 @@ ordinary ranking throughout.
    output and can decline. Keep both original samplers.
 
    On the supplemental pilot, check whether the programs behave differently
-   on any distinct, previously unseen input. If the sampler fails or the
-   answers still tie, allow one revision. Ask the proposer to implement
+   on any distinct, previously unseen input. Allow one revision for a
+   malformed or truncated response with verified accounting, a failed
+   sampler or a tie. Respect an explicit decline. An unresolved dispatch
+   stops the run. Ask the proposer to implement
    `vary(data, seed)` using unlabeled public differences. At this point the
    host can include up to six differences from the public experiments even
    if the development inputs already supplied some. It passes a fresh
@@ -608,7 +610,11 @@ outcome and reason. The terminal verification receipts live in `confirmation/`.
 An accepted decision's `shared_errors` counts public corrections where the program produced the old grader's wrong answer
 under the revised specification. It measures agreement on corrected examples.
 Only independent retesting of the selected program establishes whether it improved.
-The status `budget_exhausted` means the batch limit was reached. Verify actual
+The status `budget_exhausted` means the batch limit was reached.
+`planning_exhausted` means the planner exhausted its attempts before
+dispatching the next batch. Open-ended runs still apply the single terminal
+comparison to an eligible earlier candidate. The status stays unchanged.
+Check `confirmation` and `selected` for the delivery decision. Verify actual
 paired measurements and skipped actions separately. Each inner batch supports
 the normal core resume command using its own config and batch ID. Automatic
 restart of the outer controller is not supported.

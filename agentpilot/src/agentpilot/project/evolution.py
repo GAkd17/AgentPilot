@@ -510,7 +510,11 @@ def evolve(
 
     def checkpoint(status):
         published = best if selection.fixed else report["initial"]
-        terminal = not selection.fixed and status in ("finished", "budget_exhausted")
+        # Planning exhaustion is a clean stop before worker dispatch. An
+        # earlier batch may still have a challenger awaiting its one test.
+        terminal = not selection.fixed and status in (
+            "finished", "budget_exhausted", "planning_exhausted"
+        )
         challenger = best
         finalists = archive
         final_scores = dict(scores)
