@@ -28,6 +28,7 @@ from .reliability import SIGN_LEVEL, sign_probability
 
 DRAWS = 256
 BLOCK = 128
+_POOLED = "public_contrasts"
 SAMPLER = """Design an independent blind workload from the original user request.
 Derive all semantic constraints from the goal. When supplied, use the contract
 or unlabeled public inputs to fill in missing JSON interface details only.
@@ -268,6 +269,10 @@ def _workloads(project, seeds, spec, exposed, draft, supplement, review_outputs)
                 seen.add(key)
                 if roots:
                     origins[digest(key)] = roots[seed % len(roots)]
+                elif index:
+                    # This sampler saw the public contrasts, but generated
+                    # examples cannot be attributed to individual parents.
+                    origins[digest(key)] = _POOLED
         groups[name] = fresh
     supplemented = [name for name, codes in samplers.items() if len(codes) > 1]
     return groups, invalid, supplemented, pilots, diagnostics, origins
@@ -304,6 +309,7 @@ def confirm(client, model, folder, project, original, candidate, exposed):
         "draws_per_sampler": DRAWS,
         "supplement": "one_optional_on_sparse_pilot_differences_with_one_blind_revision",
         "refinement_support": "one_per_public_input_across_workloads",
+        "contrast_support": "pooled_with_public_origins_across_workloads",
         "workloads": list(WORKLOADS),
         "rule": "paired_sign_replication_no_regression",
         "controls": "veto_only",
@@ -515,6 +521,7 @@ def confirm(client, model, folder, project, original, candidate, exposed):
             return result | {"reason": "candidate_error"}
         wins = Counter()
         support = set()
+        public_support = set()
         losses = conflicts = 0
         names = (name for name, group in groups.items() for _ in group)
         for name, value, a, b, ref, other in zip(
@@ -534,11 +541,21 @@ def confirm(client, model, folder, project, original, candidate, exposed):
                 # A hundred transformations of one public example still
                 # supply at most one win. Any observed loss remains a veto.
                 key = digest(canonical_json(value))
-                support.add(origins.get(key, key))
+                if key in origins:
+                    public_support.add(origins[key])
+                else:
+                    support.add(key)
             losses += delta < 0
-        p = sign_probability(len(support), losses)
+        # A general contrast generator can be rediscovering any of the
+        # traced public roots. It provides no additional independent vote
+        # when a traced variant also wins. Keep every regression above.
+        if len(public_support) > 1:
+            public_support.discard(_POOLED)
+        count = len(support) + len(public_support)
+        p = sign_probability(count, losses)
         result.update(
-            gains=dict(wins), support=len(support), regressions=losses, conflicts=conflicts, p=p
+            gains=dict(wins), support=count, public_support=len(public_support),
+            regressions=losses, conflicts=conflicts, p=p,
         )
         if losses:
             return result | {"reason": "observed_regression"}

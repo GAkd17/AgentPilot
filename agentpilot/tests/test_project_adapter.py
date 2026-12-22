@@ -380,7 +380,7 @@ class ProjectTests(unittest.TestCase):
             receipt({"source": "def reference(data): return len(set(data))"}),
             receipt({"case": "none", "issue": "", "expected": ""}),
         ]
-        repaired = author.review_reference(
+        repaired, check = author.review_reference(
             "image",
             GOAL,
             "def reference(data): return len(data)",
@@ -391,12 +391,49 @@ class ProjectTests(unittest.TestCase):
             "model",
             client,
         )
+        self.assertIsNone(check)
         self.assertEqual(checks.answers("image", repaired, "reference", [["new", "new"]]), [{"answer": 1}])
         first, repair, second = [json.loads(c.args[0].prompt) for c in client.complete.call_args_list]
         self.assertEqual(first["observations"]["case_0"]["output"], 2)
         self.assertEqual(second["observations"]["case_0"]["output"], 1)
         self.assertEqual(first["observations"]["case_0"]["input"], second["observations"]["case_0"]["input"])
         self.assertEqual(repair, {"goal": GOAL, "contract": CONTRACT})
+
+    def test_three_incompatible_public_answers_need_a_blind_check_and_disproof(self):
+        client = Mock()
+        client.complete.side_effect = [
+            receipt({"case": "case_0", "issue": "Wrong count", "expected": "3"}),
+            receipt({"source": "def reference(data): return len(set(data))"}),
+            receipt({"source": "def reference(data): return len(dict.fromkeys(data))"}),
+            receipt({
+                "requirement": "unique words", "finding": "A repeated word counts once.",
+                "invariant": "def violation(p): return 'wrong' if len(set(p[0]))!=p[1] else None",
+            }),
+        ]
+        repaired, check = author.review_reference(
+            "image", GOAL, "def reference(data): return len(data)", CONTRACT,
+            [["repeat", ["a", "a"]], ["empty", []]], [[[], 0, 1]],
+            self.root, "model", client,
+        )
+        self.assertIn("len(set(data))", repaired)
+        self.assertIn("dict.fromkeys", check)
+        calls = client.complete.call_args_list
+        self.assertEqual(json.loads(calls[2].args[0].prompt), {"goal": GOAL})
+        self.assertEqual(json.loads(calls[3].args[0].prompt), {
+            "goal": GOAL, "unlabeled_inputs": [["a", "a"]],
+        })
+
+    def test_unknown_case_is_not_assent_and_only_retries_public_review_format_once(self):
+        client = Mock()
+        client.complete.return_value = receipt({"case": "", "issue": "", "expected": ""})
+        with self.assertRaisesRegex(ValueError, "No usable public reference review"):
+            author.review_reference(
+                "image", GOAL, "def reference(data): return len(set(data))", CONTRACT,
+                [["repeat", ["a", "a"]], ["empty", []]], [[[], 0, 1]],
+                self.root, "model", client,
+            )
+        self.assertEqual(client.complete.call_count, 2)
+        self.assertEqual(*[call.args[0].prompt for call in client.complete.call_args_list])
 
     def test_review_cannot_override_a_matching_independent_implementation(self):
         client = Mock()
@@ -405,7 +442,7 @@ class ProjectTests(unittest.TestCase):
             receipt({"case": "case_0", "issue": "Count all words", "expected": "2"}),
             receipt({"source": "def reference(data): return len(dict.fromkeys(data))"}),
         ]
-        checked = author.review_reference(
+        checked, check = author.review_reference(
             "image",
             GOAL,
             base,
@@ -417,6 +454,7 @@ class ProjectTests(unittest.TestCase):
             client,
         )
         self.assertEqual(checked, base)
+        self.assertIsNone(check)
         self.assertEqual(
             json.loads(client.complete.call_args.args[0].prompt), {"goal": GOAL, "contract": CONTRACT}
         )
@@ -440,7 +478,7 @@ class ProjectTests(unittest.TestCase):
             [["letters", "abc"], ["digits", "123"]], [["1", "1", "2"]],
             self.root, "model", client,
         )
-        self.assertEqual(author.review_reference(*args), base)
+        self.assertEqual(author.review_reference(*args), (base, None))
         other = self.root / "disagree"
         other.mkdir()
         client.complete.side_effect = [report, receipt({"source": "def reference(data): return data"})]
@@ -747,6 +785,21 @@ class ProjectTests(unittest.TestCase):
             prepare(**args, generate_missing=True)
         self.assertEqual(client.complete.call_count, 3)
         self.assertEqual(json.loads(client.complete.call_args.args[0].prompt), {"goal": GOAL})
+
+    def test_unresolved_goal_reports_a_question_without_freezing_an_invented_target(self):
+        args = self.inputs()
+        args.update(program=None, adapter=None)
+        question = "For two tied entries, do both win or just the first one?"
+        client = self.client.return_value
+        client.complete.return_value = receipt({
+            "source": "", "blocked": "clarify", "contract": question,
+        })
+        with self.assertRaisesRegex(ValueError, "Clarification needed"):
+            prepare(**args, generate_missing=True)
+        saved = args["output"] / "evaluation" / "clarification.json"
+        self.assertEqual(json.loads(saved.read_text()), {"question": question})
+        self.assertFalse((args["output"] / "prepared.json").exists())
+        client.complete.assert_called_once()
 
     def test_no_handoff_for_missing_resources(self):
         args = self.inputs()

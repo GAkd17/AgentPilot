@@ -168,7 +168,7 @@ def _diagnose(image, source, rows):
         return {}
 
 
-def compare(image, examples, program, binding, simulation, experiment):
+def compare(image, examples, program, binding, simulation, experiment, *, shortcut=None):
     """Surface compact contrasts. A simulation is one observation, never a forecast."""
     seen = {
         canonical_json(row["prediction"]["input"])
@@ -188,7 +188,13 @@ def compare(image, examples, program, binding, simulation, experiment):
     violations = _diagnose(image, experiment.get("invariant"), rows)
     # Reserve space for distinct kinds of evidence. A noisy simulation must
     # not crowd out a shared mistake or an independently reproduced program gap.
-    shared, disputed, misses = {}, {}, {}
+    variants = {}
+    if shortcut:
+        try:
+            variants = dict(enumerate(answers(image, shortcut, "solve", values)))
+        except (ValueError, TypeError):
+            pass  # An optional negative control cannot suppress actual findings.
+    shared, disputed, misses, gaps = {}, {}, {}, {}
     for i, ((dimension, value), actual, target, independent) in enumerate(rows):
         if "answer" not in independent:
             continue
@@ -198,6 +204,8 @@ def compare(image, examples, program, binding, simulation, experiment):
             group = misses
         elif i in violations:
             group = shared
+        elif "answer" in variants.get(i, {}) and canonical_json(variants[i]) != canonical_json(target):
+            group = gaps
         else:
             continue
         row = {
@@ -206,14 +214,16 @@ def compare(image, examples, program, binding, simulation, experiment):
             "grader": target,
             "simulation": independent,
         }
+        if "answer" in variants.get(i, {}):
+            row["shortcut"] = variants[i]
         if dimension not in group or len(canonical_json(row)) < len(
             canonical_json(group[dimension][1])
         ):
             group[dimension] = (i, row)
-    if shared or disputed or misses:
+    if shared or disputed or misses or gaps:
         trials = experiment.setdefault("trials", {})
         selected = []
-        groups = zip_longest(shared.values(), disputed.values(), misses.values())
+        groups = zip_longest(shared.values(), disputed.values(), misses.values(), gaps.values())
         for i, row in (item for group in groups for item in group if item):
             name = f"trial_{len(trials)}"
             trials[name] = row

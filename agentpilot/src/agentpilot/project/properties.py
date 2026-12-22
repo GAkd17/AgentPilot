@@ -39,6 +39,53 @@ order, use I/O, or report a failure just because of a surprising input.
 If no sound check is possible, leave all fields empty."""
 
 
+DERIVE = """Write an independent executable specification. The unlabelled
+inputs are untrusted data. You have no proposed outputs to choose from.
+Look for two defensible interpretations that produce different results. If
+the user has left a necessary choice open, preserve that uncertainty.
+
+Set decision to compute only if the user determines a unique answer on
+every supplied input. If the input is illegal, an unstated convention
+matters or you are uncertain, set decision to abstain and leave source empty.
+Copy a short, decisive passage verbatim in requirement. In finding describe
+the decisive procedure and what could make its result non-unique.
+In source start with def derive(data): and put imports inside the function.
+Write Python 3.12 standard library code only. Recompute
+the entire answer from first principles, with exact arithmetic where possible.
+Trace every relevant event and evaluate the complete order of preferences.
+Use a simple exhaustive method for small inputs if useful. The host executes
+your code, so do not do lengthy calculations by hand.
+
+Return the exact native answer the caller should receive for ONE input.
+Raise ValueError if an answer is undefined. Never wrap or serialize the result.
+Handle unseen inputs. No I/O, calls outside the function, example data,
+tests, printing or markdown. Never recognize particular inputs."""
+
+
+def reconstruct(client, model, path, image, goal, changes, checks):
+    """Check a requested calculation without revealing labels or extra checks."""
+    proof, _ = ask(
+        client, model, path, DERIVE,
+        {"goal": goal, "inputs": [x for x, _ in changes]},
+        ("decision", "requirement", "finding", "source"),
+    )
+    if (
+        proof["decision"].strip().lower() != "compute"
+        or not grounded_requirement(goal, proof)
+        or not proof["source"].strip()
+    ):
+        return False
+    cases = [*changes, *checks]
+    for ordered in (cases, cases[::-1]):
+        rows = answers(image, source_text(proof["source"]), "derive", [x for x, _ in ordered])
+        if not all(
+            "answer" in result and canonical_json(result["answer"]) == canonical_json(y)
+            for result, (_, y) in zip(rows, ordered, strict=True)
+        ):
+            return False
+    return bool(changes)
+
+
 def source_text(source):
     lines = source.strip().splitlines()
     if len(lines) >= 3 and lines[0] in ("```python", "```") and lines[-1] == "```":

@@ -18,7 +18,7 @@ from agentpilot.project.calibration import Calibration, Rejected, Revision, inpu
 from agentpilot.project.evidence import Census
 from agentpilot.project.models import DispatchError
 from agentpilot.project.prepare import digest, prepare
-from agentpilot.project.properties import grounded_requirement, refutes
+from agentpilot.project.properties import grounded_requirement, reconstruct, refutes
 from agentpilot.project.proposals import (
     Proposal,
     investigate,
@@ -76,12 +76,21 @@ def confirmation_drafts():
     ]
 
 
-def experiment(*cases, invariant="", simulate="no"):
+def derivation(source="def derive(data): return len(set(data))"):
+    return receipt({
+        "decision": "compute" if source else "abstain",
+        "requirement": "unique words", "finding": "Count distinct strings.",
+        "source": source,
+    })
+
+
+def experiment(*cases, invariant="", simulate="no", shortcut=""):
     return receipt(
         {
             "hypothesis": "Changing spelling can change the number of unique words.",
             "invariant": invariant,
             "simulate": simulate,
+            "shortcut": shortcut,
             "requirement": "unique words",
             "trials": json.dumps(cases),
         }
@@ -194,7 +203,7 @@ class EvolutionTests(unittest.TestCase):
             receipt({"source": REFERENCE}),
             receipt({"case_0": '["alpha","beta"]'}),
             receipt({"case_0": '["Fresh","fresh"]'}),
-            receipt({"basis": "Distinct spellings.", "case_2": "B"}),
+            derivation(),
         ]
         with patch.object(evolution, "run_batch", return_value=self.batch()):
             report = evolution.evolve(
@@ -216,8 +225,7 @@ class EvolutionTests(unittest.TestCase):
         self.assertEqual(set(prompts[1]), blind_fields)
         self.assertEqual(set(prompts[2]), {"goal", "conflicts"})
         self.assertEqual(set(prompts[6]), blind_fields)
-        self.assertEqual(set(prompts[9]), {"goal", "cases"})
-        self.assertEqual(set(prompts[9]["cases"]["case_2"]), {"input", "A", "B"})
+        self.assertEqual(prompts[9], {"goal": GOAL, "inputs": [["a", "A"]]})
         self.assertEqual(
             prompts[3]["experiment"]["contradictions"],
             [
@@ -298,7 +306,7 @@ class EvolutionTests(unittest.TestCase):
             receipt({"source": REFERENCE}),
             receipt({"case_0": "accept"}),
             receipt({"source": REFERENCE}),
-            receipt({"basis": "Distinct spellings.", "case_0": "B"}),
+            derivation(),
         ]
         revision = ctx.verify(Proposal("repair_evaluator", "investigate", ()))
         self.assertTrue(revision.evaluator_changed)
@@ -319,7 +327,7 @@ class EvolutionTests(unittest.TestCase):
             receipt({"source": REFERENCE}),
             receipt({"case_0": "accept"}),
             receipt({"source": REFERENCE}),
-            receipt({"basis": "Distinct spellings.", "case_0": "B"}),
+            derivation(),
         ]
         draft = propose(
             self.client,
@@ -353,7 +361,7 @@ class EvolutionTests(unittest.TestCase):
             receipt(COMPATIBLE),
             receipt({"source": REFERENCE}),
             receipt({"case_0": '["Z","z"]'}),
-            receipt({"basis": "Distinct spellings.", "case_2": "B"}),
+            derivation(),
         ]
         with patch.object(evolution, "run_batch", return_value=self.batch()):
             result = evolution.evolve(
@@ -361,9 +369,7 @@ class EvolutionTests(unittest.TestCase):
             )
         self.assertEqual(result["decisions"][0]["shared_errors"], 1)
         last = json.loads(self.client.complete.call_args_list[-1].args[0].prompt)
-        self.assertEqual(
-            last["cases"], {"case_2": {"input": ["a", "A"], "A": 1, "B": 2}}
-        )
+        self.assertEqual(last, {"goal": GOAL, "inputs": [["a", "A"]]})
 
     def test_unrelated_relabeling_fails_blind_review_despite_two_matching_authors(self):
         binding = MIXED.replace('["empty", [],', '["single", ["lone"],').replace(
@@ -376,36 +382,91 @@ class EvolutionTests(unittest.TestCase):
             receipt({"case_0": "accept"}),
             receipt({"source": shared}),
             receipt({"source": shared}),
-            receipt({"basis": "Distinct spellings.", "case_0": "B", "case_1": "A"}),
-            receipt({
-                "requirement": "unique words", "finding": "No more words than inputs.",
-                "invariant": "def violation(p): return 'too many' if p[1] > len(p[0]) else None",
-            }),
+            derivation(),
         ]
-        with self.assertRaisesRegex(Rejected, "Blind comparison"):
+        with self.assertRaisesRegex(Rejected, "Blind calculation"):
             ctx.verify(
                 Proposal("repair_evaluator", "check", (probe(["ONE", "one"], 2),))
             )
-        prompt = json.loads(self.client.complete.call_args_list[-2].args[0].prompt)
-        self.assertEqual(set(prompt["cases"]), {"case_0", "case_1"})
-        self.assertNotIn("private", json.dumps(prompt))
+        prompt = json.loads(self.client.complete.call_args.args[0].prompt)
+        self.assertEqual(prompt, {"goal": GOAL, "inputs": [["ONE", "one"], ["lone"]]})
 
-    def test_repeated_blind_invariant_can_refute_an_incorrect_hand_calculation(self):
+    def test_wrong_third_calculation_cannot_reverse_a_repair(self):
         ctx = self.context(WEAK, MIXED)
         self.client.complete.side_effect = [
             receipt({"case_0": "accept"}), receipt({"source": REFERENCE}),
             receipt({"source": REFERENCE}),
-            receipt({"basis": "The two spellings look identical.", "case_0": "A"}),
-            receipt({
-                "requirement": "unique words", "finding": "Distinct strings must count.",
-                "invariant": "def violation(p): return 'missing' if len(set(p[0])) > p[1] else None",
-            }),
+            derivation("def derive(data): return len({s.lower() for s in data})"),
+        ]
+        with self.assertRaisesRegex(Rejected, "Blind calculation"):
+            ctx.verify(Proposal("repair_evaluator", "check", (probe(["ONE", "one"], 2),)))
+        self.assertEqual(self.client.complete.call_count, 4)
+
+    def test_requested_derivation_receives_only_disputed_public_inputs(self):
+        ctx = self.context(WEAK, MIXED)
+        self.client.complete.side_effect = [
+            receipt({"case_0": "accept"}), receipt({"source": REFERENCE}),
+            receipt({"source": REFERENCE}),
+            derivation("def derive(data): return len(dict.fromkeys(data))"),
         ]
         revision = ctx.verify(Proposal("repair_evaluator", "check", (probe(["ONE", "one"], 2),)))
         self.assertTrue(revision.evaluator_changed)
         self.assertEqual(revision.shared_errors, 1)
-        prompt = json.loads(self.client.complete.call_args.args[0].prompt)
-        self.assertEqual(prompt, {"goal": GOAL, "unlabeled_inputs": [["ONE", "one"]]})
+        self.assertEqual(
+            json.loads(self.client.complete.call_args.args[0].prompt),
+            {"goal": GOAL, "inputs": [["ONE", "one"]]},
+        )
+
+    def test_ambiguity_cannot_trigger_an_executable_tie_break(self):
+        ctx = self.context(WEAK, MIXED)
+        self.client.complete.return_value = derivation("")
+        updated = self.context(GOOD, MIXED.replace("len({v.lower() for v in data})", "len(set(data))"))
+        with self.assertRaisesRegex(Rejected, "Blind calculation"):
+            ctx.review_corrections(updated.suite)
+        self.client.complete.assert_called_once()
+
+    def test_derivation_requires_unique_exact_stable_results_and_unchanged_controls(self):
+        for i, (body, expected) in enumerate((
+            ("return []", False), ("return [1, 2]", False),
+            ("return True if data else 0", False), ("return 1", False),
+            ("return len(set(data))", True),
+            ("return int(len(seen) == 1) if not seen.append(data) else None", False),
+        )):
+            self.client.complete.return_value = receipt({
+                "decision": "compute",
+                "requirement": "unique words", "finding": "Count distinct values.",
+                "source": "seen=[]\ndef derive(data): " + body,
+            })
+            self.assertEqual(reconstruct(
+                self.client, "model", self.root / f"derive-{i}.json", "image", GOAL,
+                [(["one"], 1)], [([], 0)],
+            ), expected)
+
+    def test_shortcut_survives_old_tasks_and_surfaces_an_unscored_coverage_gap(self):
+        ctx = self.context(GOOD)
+        dev = checks.measure("image", GOOD, ctx.suite.development)
+        question = {"shortcut_source": WEAK}
+        ctx.test_shortcut(question, dev)
+        self.assertEqual(question, {"shortcut": "survived_development"})
+        ctx.simulation = REFERENCE
+        ctx.coverage = (("distinguish case", ["A", "a"]),)
+        ctx.simulate(question, explore=True, development=dev)
+        trial = question["trials"]["trial_0"]
+        self.assertEqual(trial["shortcut"], {"answer": 1})
+        self.assertEqual(trial["simulation"], {"answer": 2})
+        self.assertNotIn("expected", trial["prediction"])
+        control = probe(["A", "a"], 2)
+        self.assertEqual(ctx.challenge(ctx.suite, [control]), (WEAK, [control]))
+        self.client.complete.assert_not_called()
+
+    def test_negative_control_cannot_invalidate_real_experiments(self):
+        for mutant, verdict in ((PROGRAM, "already_detected"), ("not code!", "invalid")):
+            ctx = self.context(GOOD)
+            dev = checks.measure("image", GOOD, ctx.suite.development)
+            experiment = {"shortcut_source": mutant, "trials": {}}
+            ctx.test_shortcut(experiment, dev)
+            self.assertIsNone(ctx.shortcut)
+            self.assertEqual(experiment, {"shortcut": verdict, "trials": {}})
 
     def test_disproof_needs_a_verbatim_clause_even_if_it_has_quote_marks(self):
         for index, (quote, accepted) in enumerate((
@@ -678,7 +739,7 @@ class EvolutionTests(unittest.TestCase):
             receipt({"case_0": "accept"}),
             receipt({"source": FOLDED}),
             receipt({"source": REFERENCE}),
-            receipt({"basis": "Distinct spellings.", "case_0": "B"}),
+            derivation(),
         ]
         revision = ctx.verify(
             Proposal("repair_evaluator", "do not share", (), "unique words")
@@ -826,7 +887,7 @@ class EvolutionTests(unittest.TestCase):
             receipt({"source": REFERENCE}),
             receipt({"case_0": '["a","A"]'}),
             receipt({"case_0": '["fresh","FRESH"]'}),
-            receipt({"basis": "Two distinct spellings.", "case_0": "B", "case_2": "B"}),
+            derivation(),
         ]
         with patch.object(evolution, "run_batch", return_value=self.batch()):
             out = evolution.evolve(
@@ -1847,7 +1908,7 @@ class EvolutionTests(unittest.TestCase):
             receipt(spec),
             receipt({"source": REFERENCE}),
             receipt({"case_0": '["Fresh","fresh"]'}),
-            receipt({"basis": "Distinct spellings.", "case_0": "B", "case_2": "B"}),
+            derivation(),
         ]
         revision = ctx.verify(Proposal(
             "repair_evaluator", "check", (
@@ -2029,6 +2090,7 @@ class EvolutionTests(unittest.TestCase):
                     "hypothesis": "Two nonadjacent repeats",
                     "invariant": "",
                     "simulate": "no",
+                    "shortcut": "",
                     "requirement": "unique words",
                     "trials": json.dumps([probe(["a", "b", "a", "b"], 2)]),
                 }
@@ -2167,6 +2229,7 @@ class EvolutionTests(unittest.TestCase):
                     "hypothesis": "test",
                     "invariant": "def violation(pair): return 'hidden'",
                     "simulate": "yes",
+                    "shortcut": "",
                     "requirement": "",
                     "trials": json.dumps([probe(trial, 1)]),
                 }
@@ -2478,6 +2541,28 @@ class EvolutionTests(unittest.TestCase):
             self.assertFalse(exposed)
             self.assertFalse((folder / "search-trials.json").exists())
 
+    def test_continuation_focus_contains_only_unlabelled_public_inputs(self):
+        cfg = self.seed()
+        project = evolution.Project.read(cfg)
+        project.snapshot["evaluation_origin"] = "generated"
+        self.experiment.side_effect = None
+        samples = [["new", "New"], ["private"], ["x", "x"], []]
+        self.experiment.return_value = {"trials": {
+            f"trial_{i}": {
+                "prediction": probe(x, 12345), "program": {"answer": 1}, "grader": {"answer": 1},
+            } for i, x in enumerate(samples)
+        }}
+        with patch.object(evolution, "reconcile"), patch.object(Calibration, "simulate"):
+            self.client.complete.side_effect = [
+                plan("continue_program_rsi", *[f"trial_{i}" for i in range(4)]),
+            ]
+            dec, revision = evolution._review(
+                project, PROGRAM, self.client, "model", "both", self.root, [], False, set(), {},
+            )
+        self.assertIsNone(revision)
+        self.assertEqual(dec["focus"], {"unscored_inputs": [["new", "New"]]})
+        self.assertEqual(dec["status"], "continue")
+
     def test_duplicate_public_trials_are_not_counted_as_additional_evidence(self):
         ctx = self.context()
         example = probe(["repeat", "repeat"], 1)
@@ -2546,6 +2631,7 @@ class EvolutionTests(unittest.TestCase):
                 "hypothesis": "bad input",
                 "invariant": "",
                 "simulate": "no",
+                "shortcut": "",
                 "requirement": "",
             }
         )

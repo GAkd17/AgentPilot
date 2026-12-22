@@ -280,7 +280,8 @@ class ConfirmationTests(unittest.TestCase):
         self.assertEqual(result["pilot_differences"], {"ordinary": 1, "stress": 16})
         self.assertEqual(result["supplemented"], ["ordinary"])
         self.assertEqual(result["outcome"], "confirmed")
-        self.assertEqual(result["support"], 2 * confirmation.DRAWS)
+        self.assertEqual(result["support"], 1 + confirmation.DRAWS)
+        self.assertEqual(result["public_support"], 1)
         requests = [json.loads(c.args[0].prompt) for c in self.client.complete.call_args_list]
         self.assertNotIn("rare", str(requests))
         self.assertEqual(requests[2]["public_differences"], [["one", "one"]])
@@ -387,6 +388,17 @@ class ConfirmationTests(unittest.TestCase):
         )
         self.assertEqual(result["contrasts"], {"ordinary": ["declined"]})
         self.assertEqual(result["reason"], "insufficient_support")
+
+    def test_untagged_public_contrast_repetition_cannot_supply_a_significant_gain(self):
+        result = self.compare(
+            "['u'+str(seed)]", "['v'+str(seed)]",
+            supplement="def generate(seed): return [str(seed)] * (2 + seed % 3)",
+        )
+        self.assertEqual(result["reason"], "insufficient_support")
+        self.assertEqual(result["public_support"], 1)
+        self.assertEqual(result["support"], 1)
+        self.assertEqual(result["p"], 0.5)
+        self.assertEqual(result["gains"], dict.fromkeys(("ordinary", "stress"), confirmation.DRAWS))
 
     def test_variants_of_one_public_input_are_one_win_even_across_workloads(self):
         result = self.compare(

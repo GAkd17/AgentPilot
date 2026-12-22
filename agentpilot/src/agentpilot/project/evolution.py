@@ -15,7 +15,7 @@ from .alternatives import Alternative, alternatives, reassess
 from .calibration import Calibration, Rejected
 from .checks import measure
 from .confirmation import confirm
-from .coverage import explore
+from .coverage import explore, unscored_inputs
 from .environment import load_snapshot, run_batch
 from .models import DispatchError, provider, save
 from .prepare import digest, prepare
@@ -317,6 +317,9 @@ def _review(
                 client, model, folder, project, source, alternative, experiment, exposed
             )
             decision["search_differences"] = len(experiment.get("search", ()))
+        context.test_shortcut(experiment, dev)
+        if "shortcut" in experiment:
+            decision["shortcut"] = experiment["shortcut"]
         context.simulate(experiment, explore=True, development=dev)
         if coverage:
             decision["coverage_trials"] = len(experiment.get("coverage_trials", ()))
@@ -377,6 +380,10 @@ def _review(
             requirement=proposal.requirement,
         )
         if proposal.action == "continue_program_rsi":
+            if proposal.focus and snap.get("evaluation_origin") == "generated":
+                examples = unscored_inputs(proposal.focus, project.suite, snap["controls"])
+                if examples:
+                    decision["focus"] = {"unscored_inputs": examples}
             return decision | {"status": "continue"}, None
         if proposal.action == "finish":
             if proposal.trust != "use":
@@ -387,6 +394,14 @@ def _review(
                 "Completion has not been established. Investigate the remaining gaps."
             )
         revision = context.verify(proposal)
+        if snap.get("evaluation_origin") == "generated":
+            prior = {c.task_id: c.specification for c in project.suite.development}
+            changed = [
+                c.task_id for c in revision.suite.development
+                if c.specification != prior.get(c.task_id)
+            ]
+            if changed:
+                decision["focus"] = {"revised_development": changed}
         added = revision.suite.tasks[len(project.suite.tasks) :]
         decision.update(
             status="accepted",
@@ -417,9 +432,10 @@ def _review(
         }, None
 
 
-def _execute(project, batch_id, rounds, archive, scores):
+def _execute(project, batch_id, rounds, archive, scores, *, focus=None):
     result = run_batch(
-        project.config, run_id=project.run_id, batch_id=batch_id, rounds=rounds
+        project.config, run_id=project.run_id, batch_id=batch_id, rounds=rounds,
+        **({"focus": focus} if focus else {}),
     )
     record = {
         "batch": batch_id,
@@ -614,6 +630,7 @@ def evolve(
     checkpoint("running")
     for index in range(1, batches + 1):
         batch_id = f"batch-{index}"
+        focus = None
         if mode != "fixed":
             for attempt in range(1, reviews + 1):
                 folder = root / f"review-{index}-{attempt}"
@@ -634,6 +651,8 @@ def evolve(
                     choices,
                     coverage,
                 )
+                if (folder / "derivation.json").exists():
+                    decision["derivation"] = True
                 if revision:
                     try:
                         version, staged = _rescore_revision(
@@ -656,6 +675,7 @@ def evolve(
                             "shared_errors",
                         ):
                             decision.pop(key)
+                        decision.pop("focus", None)
                         decision.update(
                             status="rejected",
                             feedback="Could not remeasure all programs on the proposed suite.",
@@ -663,6 +683,8 @@ def evolve(
                 selection.update(
                     decision, project.suite, revision, choices.get(decision.get("compared"))
                 )
+                if decision.get("focus") and decision["status"] in ("continue", "accepted"):
+                    focus = {**decision["focus"], "requirement": decision["requirement"]}
                 save(folder / "decision.json", decision)
                 report["decisions"].append({"review": folder.name, **decision})
                 history.append(
@@ -713,7 +735,10 @@ def evolve(
                 if decision["status"] != "rejected":
                     break
         try:
-            record, visible = _execute(project, batch_id, rounds, archive, scores)
+            record, visible = _execute(
+                project, batch_id, rounds, archive, scores,
+                **({"focus": focus} if focus else {}),
+            )
         except MemorySummaryExhausted:
             if selection.fixed:
                 raise

@@ -29,11 +29,10 @@ from .checks import (
 )
 from .coverage import anonymous_contrast, compare
 from .models import DispatchError, ask, save
-from .properties import refutes
+from .properties import reconstruct
 from .proposals import (
     ADJUDICATE,
     CONFIRM,
-    CORRECTIONS,
     MUTANT,
     PAIR,
     RECONSIDER,
@@ -109,6 +108,7 @@ class Calibration:
     repaired: bool = False
     simulation: str | None = field(default=None, init=False)
     simulation_failed: bool = field(default=False, init=False)
+    shortcut: str | None = field(default=None, init=False)
     unresolved: dict = field(default_factory=dict, init=False)
     withdrawal: str = field(default="", init=False)
 
@@ -166,6 +166,33 @@ class Calibration:
             as_reference=True,
         )
         return source
+
+    def test_shortcut(self, experiment, development):
+        """Run a disposable hypothesis only on public inputs, before private pairing."""
+        source = experiment.pop("shortcut_source", None)
+        if not source or self.mode not in ("tasks", "both"):
+            return
+        experiment["shortcut"] = "invalid"
+        try:
+            functions(source)
+            trials = experiment.get("trials", {})
+            inputs = [row["input"] for row in development.values()]
+            inputs.extend(t["prediction"]["input"] for t in trials.values())
+            rows = answers(self.image, source, "solve", inputs)
+            if any("error" in r for r in rows):
+                return
+            if any(
+                not matches(r, d["expected"])
+                for r, d in zip(rows[:len(development)], development.values(), strict=True)
+            ):
+                experiment["shortcut"] = "already_detected"
+                return
+            for trial, row in zip(trials.values(), rows[len(development):], strict=True):
+                trial["shortcut"] = row
+            experiment["shortcut"] = "survived_development"
+            self.shortcut = source
+        except (ValueError, SyntaxError, TypeError):
+            return
 
     def simulate(self, experiment, *, explore=False, development=None):
         """Obtain a blind implementation before interpreting suspicious agreement."""
@@ -228,7 +255,10 @@ class Calibration:
                 save(self.folder / "development-error.json", {"type": type(exc).__name__})
         if sweep:
             try:
-                compare(self.image, sweep, self.program, self.binding, source, experiment)
+                compare(
+                    self.image, sweep, self.program, self.binding, source, experiment,
+                    shortcut=self.shortcut,
+                )
             except (ValueError, TypeError, SyntaxError) as exc:
                 save(self.folder / "coverage-error.json", {"type": type(exc).__name__})
 
@@ -352,54 +382,33 @@ class Calibration:
             pass
         return ""
 
-    def falsify_prior(self, specs, old, disputed):
-        """Resolve a contrary calculation only by refuting every disputed old answer."""
-        return refutes(
-            self.client, self.model, self.folder / "correction-check.json",
-            self.image, self.suite.goal,
-            [(s["input"], s["expected"]) for s in specs],
-            {i: [old[i]["answer"]] for i in disputed},
-        )
-
     def review_corrections(self, updated):
-        """Blindly check every changed public answer, including incidental changes."""
+        """Blindly reconstruct every changed public target, including incidental changes."""
         specs = [json.loads(c.specification) for c in updated.development]
         old = answers(
             self.image, self.binding, "reference", [s["input"] for s in specs]
         )
-        cases, winners, previous = {}, {}, []
-        for index, (spec, prior) in enumerate(zip(specs, old, strict=True)):
-            if "answer" not in prior or matches(prior, spec["expected"]):
-                continue
-            a, b = sorted([prior["answer"], spec["expected"]], key=canonical_json)
-            key = f"case_{index}"
-            cases[key] = {"input": spec["input"], "A": a, "B": b}
-            winners[key] = "B" if matches(prior, a) else "A"
-            previous.append(prior["answer"])
-        if not cases:
+        changes, previous = [], []
+        checks = [(x, y) for x, y, _ in self.controls]
+        for spec, prior in zip(specs, old, strict=True):
+            pair = (spec["input"], spec["expected"])
+            if matches(prior, spec["expected"]):
+                checks.append(pair)
+            else:
+                changes.append(pair)
+                previous.append(prior)
+        if not changes:
             return 0
-        # The generated contract can repeat the interpretation under dispute.
-        review, _ = ask(
-            self.client,
-            self.model,
-            self.folder / "corrections.json",
-            CORRECTIONS,
-            {"goal": self.suite.goal, "cases": cases},
-            ("basis", *cases),
+        if not reconstruct(
+            self.client, self.model, self.folder / "derivation.json",
+            self.image, self.suite.goal, changes, checks,
+        ):
+            raise Rejected("Blind calculation could not establish every public correction.")
+        results = answers(self.image, self.program, "solve", [x for x, _ in changes])
+        return sum(
+            "answer" in prior and matches(row, prior["answer"])
+            for row, prior in zip(results, previous, strict=True)
         )
-        choices = {k: review[k].strip().upper() for k in cases}
-        if not review["basis"].strip() or set(choices.values()) - {"A", "B"}:
-            raise Rejected("Blind comparison did not support every public correction.")
-        disputed = [
-            i for i in range(len(specs))
-            if choices.get(f"case_{i}") != winners.get(f"case_{i}")
-        ]
-        if disputed and not self.falsify_prior(specs, old, disputed):
-            raise Rejected("Blind comparison did not support every public correction.")
-        results = answers(
-            self.image, self.program, "solve", [c["input"] for c in cases.values()]
-        )
-        return sum(matches(row, y) for row, y in zip(results, previous, strict=True))
 
     def confirm_repair(self, independent, requirement, examples, expected):
         """Reproduce a proposed fix beyond its selected examples before pairing."""
@@ -648,6 +657,10 @@ class Calibration:
     def challenge(self, prior, fresh):
         # Otherwise require an executable negative control that the old checks miss.
         # This control never enters the Git repository, policy or program archive.
+        if self.shortcut:
+            exposed = self.exposes(self.shortcut, fresh)
+            if exposed:
+                return self.shortcut, exposed
         mutant, _ = author(
             self.client,
             self.model,
@@ -664,17 +677,19 @@ class Calibration:
             },
             functions,
         )
-        outcomes = answers(self.image, mutant, "solve", [p["input"] for p in fresh])
-        exposed = [
-            p
-            for p, row in zip(fresh, outcomes, strict=True)
-            if "answer" in row and not matches(row, p["expected"])
-        ]
+        exposed = self.exposes(mutant, fresh)
         if not exposed:
             raise Rejected(
                 "The proposed development inputs could not expose a plausible shortcut."
             )
         return mutant, exposed
+
+    def exposes(self, mutant, fresh):
+        outcomes = answers(self.image, mutant, "solve", [p["input"] for p in fresh])
+        return [
+            p for p, row in zip(fresh, outcomes, strict=True)
+            if "answer" in row and not matches(row, p["expected"])
+        ]
 
     def discriminate(self, prior, extra, mutant):
         # The real program is allowed to fail a new task even before saturation.
