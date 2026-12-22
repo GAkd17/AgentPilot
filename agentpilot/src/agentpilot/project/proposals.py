@@ -748,16 +748,23 @@ def _simulation_search(client, model, folder, image, prompt):
 
 
 def search_differences(
-    client, model, folder, project, source, alternative, experiment, exposed, *, simulation=False
+    client, model, folder, project, source, alternative, experiment, exposed, *,
+    simulation=False, nominee=None,
 ):
     """Offer a bounded public search when hand examples failed to separate two sources."""
+    simulation = simulation or nominee is not None
     role = "simulation" if simulation else "alternative"
+    left = "program" if nominee is None else "alternative"
+    prefix = "" if nominee is None else "candidate-"
     trials = experiment["trials"]
     covered = [json.loads(c.specification)["input"] for c in project.suite.development]
     known = {canonical_json(x) for x in covered}
     for row in trials.values():
         key = canonical_json(row["prediction"]["input"])
-        if key not in known and canonical_json(row["program"]) != canonical_json(row[role]):
+        if (
+            key not in known and left in row and role in row
+            and canonical_json(row[left]) != canonical_json(row[role])
+        ):
             return
         known.add(key)
     prompt = {
@@ -767,6 +774,19 @@ def search_differences(
         "covered": covered,
         "hypothesis": experiment.get("hypothesis", ""),
     }
+    if nominee is not None:
+        # Compare the edit directly with an independently written specification.
+        # Neither the active grader nor any observed answers enter this search.
+        known.update(exposed)
+        prompt.update(
+            program=nominee,
+            hypothesis=(
+                "A proposed fix and a separately derived simulation may disagree on an "
+                "untested requirement. Do not depend on the old program failing. Compare "
+                "the two supplied sources directly. Find a specific path where they "
+                "produce different answers on a valid input, or decline."
+            ),
+        )
     image = project.snapshot["image"]
     try:
         if simulation:
@@ -791,21 +811,26 @@ def search_differences(
             project, source, canonical_json(list(fresh.values())),
             alternative=alternative, simulation=simulation,
         )
+        if not rows:
+            return
+        exposed.update(fresh)
+        if nominee is not None:
+            values = [row["prediction"]["input"] for row in rows.values()]
+            results = answers(image, nominee, "solve", values)
+            for row, result in zip(rows.values(), results, strict=True):
+                row["alternative"] = result
     except DispatchError:
         raise
     except (ValueError, TypeError) as exc:
-        save(folder / "search-error.json", {"type": type(exc).__name__})
+        save(folder / f"{prefix}search-error.json", {"type": type(exc).__name__})
         return
-    if not rows:
-        return
-    exposed.update(fresh)
-    save(folder / "search-trials.json", rows)
+    save(folder / f"{prefix}search-trials.json", rows)
     # Bound the review context. Give different proposed behaviors a chance
     # to appear before filling the rest with variations on the same one.
     examples = {}
     additional = []
     for row in rows.values():
-        if canonical_json(row["program"]) == canonical_json(row[role]):
+        if canonical_json(row[left]) == canonical_json(row[role]):
             continue
         dimension = row["prediction"]["dimension"]
         if dimension in examples:
@@ -817,7 +842,7 @@ def search_differences(
         found.append(f"trial_{len(trials)}")
         trials[found[-1]] = row
     if found:
-        experiment["search"] = found
+        experiment.setdefault("search", []).extend(found)
         experiment["contradictions"] = contradictions(trials)
 
 

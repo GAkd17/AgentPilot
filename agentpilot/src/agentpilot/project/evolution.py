@@ -303,12 +303,18 @@ def _review(
         context.simulate(experiment, explore=True, development=dev)
         if coverage:
             decision["coverage_trials"] = len(experiment.get("coverage_trials", ()))
-        if not compared and experiment.get("simulate") and context.simulation:
+        challenge_edit = (
+            compared and mode == "both" and snap.get("evaluation_origin") == "generated"
+        )
+        if context.simulation and (challenge_edit or (not compared and experiment.get("simulate"))):
+            prior = len(experiment.get("search", ()))
             search_differences(
                 client, model, folder, project, source, context.simulation,
-                experiment, exposed, simulation=True,
+                experiment, exposed, simulation=True, nominee=alternative,
             )
             decision["search_differences"] = len(experiment.get("search", ()))
+            if challenge_edit:
+                decision["candidate_differences"] = decision["search_differences"] - prior
         reconcile(
             client,
             model,

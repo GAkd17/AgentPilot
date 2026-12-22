@@ -315,6 +315,15 @@ Without a nominated candidate, an explicit request for blind simulation
 also makes its implementation available for a search against the current program.
 The result remains labeled `simulation` and cannot nominate an edit.
 
+For generated evaluations in `both` mode a nominated edit can itself be
+challenged against an available blind simulation. A gain over the incumbent
+can obscure a second mistake that the candidate shares with the grader.
+If no new trial has distinguished the edit from the simulation, the proposer
+can decline or design a public search using only those two sources, the
+request and public inputs. The host records the actual incumbent, edit,
+grader and simulation outputs separately. The result adds no vote, automatic
+correction or permission to publish.
+
 If the trials reveal no new difference, the proposer can supply a bounded
 Python generator or decline the search. For a candidate comparison the host
 calls `generate(covered)` with public development inputs. For a simulation
@@ -630,8 +639,9 @@ and a blind simulation per review when coverage inputs are available. The
 generator and its public inputs are recorded in `coverage/`. Each independent
 interface review can redraft an unreadable response once. A reproduced
 correction request can add one reconsideration. A contrary hand calculation
-can add one executable property check. Allow for an optional generator
-with up to two repairs when searching against a simulation,
+can add one executable property check. Allow for an optional candidate
+comparison generator and an optional generator with up to two repairs
+when searching against a simulation, including a nominated edit challenge,
 comparison retries, an input transformation with up to two repairs, a probe restatement when
 needed and a separate interface review with optional type clarification on
 new public probes. Both this review and the blind coverage experiment can
@@ -658,8 +668,10 @@ evidence. An unusable optional check leaves an `invariant-error.json` record.
 A requested
 comparison records `compared` and the alternative's available outputs. The
 decision records `compared_program` and the number of search examples passed
-to review in `search_differences`. Inspect `search-trials.json` for all executed
-search cases, including agreements. Inspect `trust`, `disputed`
+to review in `search_differences`. The subset from challenging a nominated edit
+is recorded in `candidate_differences`. Inspect `search-trials.json` and
+`candidate-search-trials.json` for executed cases, including agreements.
+Inspect `trust`, `disputed`
 and, when present, `selection` on each version and batch for the ranked program,
 outcome and reason. The terminal verification receipts live in `confirmation/`.
 An accepted decision's `shared_errors` counts public corrections where the program produced the old grader's wrong answer

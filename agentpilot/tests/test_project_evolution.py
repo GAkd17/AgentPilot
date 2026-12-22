@@ -2219,6 +2219,70 @@ class EvolutionTests(unittest.TestCase):
         self.assertEqual(exposed, {'["same"]', '["a","a"]', '["other"]'})
         self.assertNotIn("private", json.dumps(prompts))
 
+    def test_nominated_fix_can_share_a_second_error_with_the_grader(self):
+        project = evolution.Project.read(self.seed(adapter=MIXED))
+        project.snapshot["evaluation_origin"] = "generated"
+        self.experiment.side_effect = lambda *args: {
+            "compared": "candidate_0",
+            "trials": {"trial_0": {
+                "prediction": probe(["aa", "aa"], 1),
+                "program": {"answer": 2},
+                "alternative": {"answer": 1},
+                "grader": {"answer": 1},
+            }},
+        }
+        examples = [probe(["R", "r", "R"], 99), probe(["other"], 1)]
+        self.client.complete.side_effect = [
+            receipt({"source": REFERENCE}),
+            receipt({"source": f"def generate(seed): return {examples!r}[seed % 2]"}),
+            finding(),
+            plan("continue_program_rsi"),
+        ]
+        exposed = set()
+        decision, revision = evolution._review(
+            project, PROGRAM, self.client, "model", "both", self.root, [], False,
+            exposed, {"candidate_0": Alternative(WEAK, "action", True)},
+        )
+        self.assertIsNone(revision)
+        self.assertEqual(decision["candidate_differences"], 1)
+        self.assertEqual(decision["search_differences"], 1)
+        prompts = [json.loads(call.args[0].prompt) for call in self.client.complete.call_args_list]
+        self.assertEqual(prompts[1]["program"], WEAK)
+        self.assertEqual(prompts[1]["alternative"], REFERENCE)
+        self.assertNotIn(PROGRAM, prompts[1].values())
+        self.assertNotIn("expected", str(prompts[1]))
+        self.assertNotIn("private", str(prompts))
+        trial = prompts[-1]["experiment"]["trials"]["trial_1"]
+        self.assertEqual(trial["program"], {"answer": 3})
+        self.assertEqual(trial["grader"], {"answer": 1})
+        self.assertEqual(trial["alternative"], trial["grader"])
+        self.assertEqual(trial["simulation"], {"answer": 2})
+        self.assertEqual(trial["prediction"]["expected"], 99)
+        self.assertIn('["other"]', exposed)
+        self.assertTrue((self.root / "candidate-search-trials.json").exists())
+        with patch.object(self.client, "complete") as extra:
+            search_differences(
+                self.client, "model", self.root, project, PROGRAM, REFERENCE,
+                prompts[-1]["experiment"], exposed, nominee=WEAK,
+            )
+        extra.assert_not_called()
+
+    def test_edit_challenge_preserves_first_search_and_withholds_protected_batch(self):
+        project = evolution.Project.read(self.seed())
+        generated = [probe(["R", "r"], 2), probe(["private"], 1)]
+        self.client.complete.return_value = receipt(
+            {"source": f"def generate(seed): return {generated!r}[seed % 2]"}
+        )
+        evidence = {"trials": {}, "search": ["prior"]}
+        with patch("agentpilot.project.proposals.answers", wraps=checks.answers) as run:
+            search_differences(
+                self.client, "model", self.root, project, PROGRAM, REFERENCE,
+                evidence, set(), simulation=True, nominee=WEAK,
+            )
+        self.assertEqual([call.args[2] for call in run.call_args_list], ["generate"])
+        self.assertEqual(evidence, {"trials": {}, "search": ["prior"]})
+        self.assertFalse((self.root / "candidate-search-trials.json").exists())
+
     def test_only_generator_failures_can_trigger_simulation_search_repairs(self):
         project = evolution.Project.read(self.seed())
         broken = "def generate(seed): return missing(seed)"
