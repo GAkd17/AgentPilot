@@ -29,6 +29,7 @@ from openspace.tools.web_search_tool import (
     AnthropicServerWebSearchProvider,
     BraveSearchProvider,
     DuckDuckGoHTMLSearchProvider,
+    FirecrawlSearchProvider,
     KeenableSearchProvider,
     MAX_SEARCH_USES,
     SerpAPISearchProvider,
@@ -265,6 +266,8 @@ def _build_search_provider(
         return BraveSearchProvider(max_results=max_results)
     if normalized == "keenable":
         return KeenableSearchProvider(max_results=max_results)
+    if normalized == "firecrawl":
+        return FirecrawlSearchProvider(max_results=max_results)
     if normalized in {"serpapi", "serp"}:
         return SerpAPISearchProvider(max_results=max_results)
     if normalized in {"duckduckgo", "ddg"}:

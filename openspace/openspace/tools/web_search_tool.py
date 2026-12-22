@@ -552,6 +552,100 @@ def _keenable_snippet(item: Mapping[str, Any]) -> str | None:
     return snippet or None
 
 
+FIRECRAWL_SNIPPET_MAX_CHARS = 1000
+DEFAULT_FIRECRAWL_SEARCH_URL = "https://api.firecrawl.dev/v2/search"
+
+
+class FirecrawlSearchProvider(WebSearchProvider):
+    """Firecrawl v2 web search provider (opt-in, BYOK via FIRECRAWL_API_KEY)."""
+
+    name = "firecrawl"
+
+    def __init__(
+        self,
+        *,
+        api_key: str | None = None,
+        endpoint: str | None = None,
+        max_results: int = DEFAULT_MAX_RESULTS,
+    ) -> None:
+        raw_key = api_key if api_key is not None else os.getenv("FIRECRAWL_API_KEY", "")
+        self.api_key = raw_key.strip()
+        raw_endpoint = (
+            endpoint
+            if endpoint is not None
+            else os.getenv(
+                "OPENSPACE_FIRECRAWL_SEARCH_URL", DEFAULT_FIRECRAWL_SEARCH_URL
+            )
+        )
+        self.endpoint = raw_endpoint.strip() or DEFAULT_FIRECRAWL_SEARCH_URL
+        self.max_results = max_results
+
+    async def search(
+        self,
+        *,
+        query: str,
+        allowed_domains: Sequence[str] | None = None,
+        blocked_domains: Sequence[str] | None = None,
+        context: Any = None,
+        abort_event: asyncio.Event | None = None,
+    ) -> ProviderSearchResponse:
+        if not self.api_key:
+            raise WebSearchProviderError("FIRECRAWL_API_KEY is not set")
+        limit = max(1, min(int(self.max_results), 100))
+        payload: dict[str, Any] = {
+            "query": query,
+            "limit": limit,
+            "sources": ["web"],
+            "origin": "agentpilot",
+        }
+        if allowed_domains:
+            payload["includeDomains"] = [_normalize_domain(d) for d in allowed_domains]
+        if blocked_domains:
+            payload["excludeDomains"] = [_normalize_domain(d) for d in blocked_domains]
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        data = await _post_json(
+            self.endpoint,
+            payload,
+            headers=headers,
+            abort_event=abort_event,
+        )
+        if not isinstance(data, Mapping):
+            raise WebSearchProviderError("Invalid Firecrawl search response")
+        if data.get("success") is False:
+            error_message = str(data.get("error") or "unknown error")
+            raise WebSearchProviderError(f"Firecrawl search failed: {error_message}")
+        raw_data = data.get("data")
+        raw_results = raw_data.get("web") if isinstance(raw_data, Mapping) else None
+        if not isinstance(raw_results, list):
+            raise WebSearchProviderError("Invalid Firecrawl search response")
+        hits = tuple(
+            SearchHit(
+                title=str(item.get("title") or item.get("url") or ""),
+                url=str(item.get("url") or ""),
+                snippet=_firecrawl_snippet(item),
+            )
+            for item in raw_results
+            if isinstance(item, Mapping) and item.get("url")
+        )
+        hits = filter_hits_by_domain(hits, allowed_domains, blocked_domains)[:limit]
+        return ProviderSearchResponse(
+            results=(SearchResult(tool_use_id="web_search_firecrawl", content=hits),),
+            provider=self.name,
+        )
+
+
+def _firecrawl_snippet(item: Mapping[str, Any]) -> str | None:
+    description = str(item.get("description") or "").strip()
+    fallback = str(item.get("snippet") or item.get("markdown") or "").strip()
+    snippet = description or fallback
+    if len(snippet) > FIRECRAWL_SNIPPET_MAX_CHARS:
+        snippet = snippet[:FIRECRAWL_SNIPPET_MAX_CHARS - 1] + "…"
+    return snippet or None
+
+
 class BraveSearchProvider(WebSearchProvider):
     name = "brave"
 
@@ -842,6 +936,8 @@ def _provider_from_name(name: str, *, max_results: int = DEFAULT_MAX_RESULTS) ->
         return BraveSearchProvider(max_results=max_results)
     if normalized == "keenable":
         return KeenableSearchProvider(max_results=max_results)
+    if normalized == "firecrawl":
+        return FirecrawlSearchProvider(max_results=max_results)
     if normalized in {"serpapi", "serp"}:
         return SerpAPISearchProvider(max_results=max_results)
     if normalized in {"duckduckgo", "ddg"}:
@@ -1021,6 +1117,7 @@ __all__ = [
     "TavilySearchProvider",
     "BraveSearchProvider",
     "KeenableSearchProvider",
+    "FirecrawlSearchProvider",
     "SerpAPISearchProvider",
     "DuckDuckGoHTMLSearchProvider",
     "WEB_SEARCH_TOOL_NAME",
