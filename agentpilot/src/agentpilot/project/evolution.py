@@ -294,7 +294,7 @@ def _review(
                 client, model, folder, project, source, alternative, experiment, exposed
             )
             decision["search_differences"] = len(experiment.get("search", ()))
-        context.simulate(experiment, explore=True)
+        context.simulate(experiment, explore=True, development=dev)
         if coverage:
             decision["coverage_trials"] = len(experiment.get("coverage_trials", ()))
         if not compared and experiment.get("simulate") and context.simulation:

@@ -155,6 +155,7 @@ class ConfirmationTests(unittest.TestCase):
         oracle=REFERENCE,
         reconstruction=None,
         assessment=None,
+        blind_prediction=None,
         invariant="",
         reconsideration=None,
         exposed=(),
@@ -184,6 +185,8 @@ class ConfirmationTests(unittest.TestCase):
             if "requirement" in data and "unlabeled_inputs" in data:
                 return receipt({"source": reconsideration})
             if set(data) == {"goal", "input"}:
+                if blind_prediction is not None:
+                    return receipt({"verified_output": blind_prediction})
                 return receipt({"verified_output": assessment.get("verified_output", "1")})
             if "cases" in data:
                 if "invariant" in request.response_schema["properties"]:
@@ -636,6 +639,36 @@ class ConfirmationTests(unittest.TestCase):
             self.assertNotIn(secret, str(review))
         cases = json.loads((folder / "cases.json").read_text())
         self.assertEqual(cases["oracle"], cases["expected"])
+
+    def test_selected_pilot_requires_a_blind_prediction_and_excludes_its_label(self):
+        result = self.compare(
+            "['z'] * 2 if seed < 16 else ['z',str(seed)] * 2",
+            "['y'+str(seed)] * 2",
+            oracle="def reference(data): return len(data) if 'z' in data else len(set(data))",
+            reconstruction=REFERENCE,
+            assessment={"witness": "case_0", "verified_output": "2"},
+            blind_prediction="1",
+        )
+        self.assertEqual(result["outcome"], "confirmed")
+        self.assertEqual(result["reference"]["pilot_witness"], "case_0")
+        self.assertEqual(result["reference"]["frozen"], digest(REFERENCE))
+        prediction = json.loads(self.client.complete.call_args_list[-1].args[0].prompt)
+        self.assertEqual(prediction, {"goal": GOAL, "input": ["z", "z"]})
+        cases = json.loads((self.root / "confirmation" / "cases.json").read_text())
+        self.assertNotIn(["z", "z"], cases["groups"]["ordinary"])
+
+    def test_unknown_pilot_id_cannot_trigger_prediction_or_replace_the_reference(self):
+        result = self.compare(
+            "['z'] * 2 if seed < 16 else ['z',str(seed)] * 2",
+            "['y'+str(seed)] * 2",
+            oracle="def reference(data): return 42 if 'z' in data else len(set(data))",
+            reconstruction=REFERENCE,
+            assessment={"witness": "case_1"},
+        )
+        self.assertEqual(result["reference"]["status"], "unresolved")
+        self.assertNotIn("pilot_witness", result["reference"])
+        self.assertEqual(self.client.complete.call_count, 6)
+        self.assertEqual(result["outcome"], "held")
 
     def test_cannot_choose_an_echo_of_the_grader_without_a_verified_witness(self):
         self.project.binding = ADAPTER.replace(

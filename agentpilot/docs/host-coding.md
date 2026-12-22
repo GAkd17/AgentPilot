@@ -136,19 +136,25 @@ agentpilot project prepare \
   top-level types. Otherwise a development conflict prompts a new draft.
   Private examples can never trigger this revision.
   For bad comparison inputs the host requests replacements for just
-  those inputs and keeps valid pairs. A separate request solves two short
+  those inputs and keeps valid pairs. If direct drafts fail, the proposer
+  can write a sandboxed transformation for the remaining public examples.
+  Its outputs still need to be distinct, legal and executable by the grader.
+  A separate request solves two short
   development inputs without the reference answers. String outputs stay literal.
   When a negative control duplicates a positive, the host can use the other
   distinct answer to test for a stale result. Both positives must still pass.
   If the controls disagree, a separate implementation computes both before
-  proceeding. An independent check compares development results against the
+  proceeding. A potential replacement must also run on the public development
+  inputs. An exception gives the author a chance to repair the source within
+  the same attempt budget, without receiving any label.
+  An independent check compares development results against the
   goal. A disputed answer requires an independent computation before the
   grader can change.
   Unresolved disagreements stop the handoff. Comparison inputs are then generated
   separately and withheld from the initial program and worker. Check the contract
   and coverage yourself. Different calls to one model can share blind spots.
-* Generation from a goal can make up to 23 preparation calls. Adapter, control,
-  comparison, program and up to two independent reference generators each allow
+* Generation from a goal can make up to 26 preparation calls. Adapter, control,
+  comparison, fallback transformation, program and up to two independent reference generators each allow
   three attempts. All adapter drafts share the interface review and optional
   type clarification. Allow one input check revision and two development
   review calls. Supplied files skip their generation steps. Supplying only
@@ -268,7 +274,10 @@ property, such as whether a reported allocation conserves the available total.
 Equal pairs share a result. A failure can trigger a blind simulation of the
 trials even when the prediction, program and evaluator all agree. The proposer
 can also request this independently with `simulate` set to `yes`. The simulation
-uses the original goal and unlabeled examples. A failed control allows another
+uses the original goal and unlabeled examples. It also runs against the public
+development set. A discrepancy there can trigger investigation even when the
+program matches the existing label. Only distinct answers are shown to the
+independent diagnosis, without roles or vote counts. A failed control allows another
 draft within the same three attempts without revealing the control.
 An invariant supplies evidence only. The proposer may dispute it, and the
 host still requires the usual checks for any change to the evaluator.
@@ -316,8 +325,11 @@ conflicting targets for the same input invalidate the draft. For a
 repair it can select development and trial IDs to recompute, even if its earlier
 prediction was wrong. An empty repair list requests a fresh computation over
 the public suite and trials together. If an otherwise valid proposal misstates
-the probe format or IDs, the host can request a single restatement using only
-eligible public IDs for the same action. Only verified cases enter the suite.
+the probe format or IDs, the host can request a single restatement using
+eligible public IDs for the same action. For a malformed, nonempty task
+addition with no trial IDs available, the proposer can instead supply one
+concrete public example, or decline. The input must be new and undergoes
+the full independent checks before it can enter the suite.
 Unscored trials never go to the program worker.
 New probes need independent review and an executable reference. A separate request
 creates comparison inputs distinct from the public trials and development set.
@@ -502,10 +514,12 @@ ordinary ranking throughout.
    If the two independent implementations differ only on disputed pilots,
    show the proposer both sources in anonymous order and a small set of
    unlabeled differences. Ask it to identify the faulty assumption, quote
-   the requirement and design a tiny distinguishing input. For a suspected
-   shared mistake, request a prediction in a separate context containing
-   only the original goal and this new input. Otherwise the proposer
-   includes its prediction with the example.
+   the requirement and design a tiny distinguishing input. For an ordinary
+   disagreement it can instead select a displayed pilot by ID, avoiding
+   transcription errors. A selected pilot or a suspected shared mistake
+   requires a prediction in a separate context containing only the original
+   goal and the input. Otherwise the proposer includes its prediction with
+   the new example.
    The host checks the quote, runs the input checker and tests
    both implementations twice in isolation. A stable, unique match for the
    prediction can justify a switch.
@@ -565,7 +579,7 @@ reference. Each primary draft allows up to three attempts before measurement.
 Each workload can add one supplemental sampler request and one revision.
 A pilot conflict can add one blind reconstruction, one executable check,
 one further derivation for a shared error, one request for a distinguishing
-example and one separate prediction in the shared-error case.
+example and one separate prediction for a shared error or selected pilot.
 Agreement between the active grader and the independent reference
 on all diagnostic pilots skips this investigation. The outer model handles
 these calls. The costs apply even when publication is withheld.

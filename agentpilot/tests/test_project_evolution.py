@@ -806,6 +806,28 @@ class EvolutionTests(unittest.TestCase):
         })
         self.assertEqual(context.binding, MIXED)
 
+    def test_requested_blind_check_can_challenge_shared_public_answer_without_trials(self):
+        project = evolution.Project.read(self.seed(WEAK, MIXED))
+        self.client.complete.side_effect = [
+            experiment(simulate="yes"), receipt({"source": REFERENCE}), finding(),
+        ]
+        ctx = self.context(WEAK, MIXED)
+        dev = checks.measure("image", WEAK, project.suite.development)
+        report = investigate(self.client, "model", self.root, project, WEAK, dev, [])
+        ctx.simulate(report, explore=True, development=dev)
+        self.assertEqual(report["development_simulation"], {"case-000": {"answer": 2}})
+        self.assertEqual(report["trials"], {})
+        self.assertTrue(dev["case-000"]["passed"])
+        evolution.reconcile(self.client, "model", self.root, project, WEAK, dev, report)
+        blind, review = [
+            json.loads(call.args[0].prompt) for call in self.client.complete.call_args_list[-2:]
+        ]
+        self.assertNotIn("private", str([blind, review]))
+        self.assertEqual(set(blind), {"goal", "highlighted_clause", "unlabeled_inputs"})
+        self.assertEqual(review["conflicts"], {
+            "case-000": {"input": ["ONE", "one"], "alternatives": [{"answer": 1}, {"answer": 2}]}
+        })
+
     def test_blind_coverage_can_find_shared_error_without_a_hand_prediction(self):
         project = evolution.Project.read(self.seed(WEAK, MIXED))
         self.client.complete.side_effect = [
@@ -1260,6 +1282,34 @@ class EvolutionTests(unittest.TestCase):
                 self.assertEqual(result["batches"][-1]["trust"], expected)
                 self.assertEqual(result["initial_suite"], result["suite"])
                 self.assertEqual(result["versions"], [])
+
+    def test_malformed_task_without_trials_can_only_request_a_fresh_public_example(self):
+        ctx = self.context(WEAK)
+        dev = checks.measure("image", WEAK, ctx.suite.development)
+        draft = {"dimension": "distinct spellings", "input": '["X","x"]', "expected": "2"}
+        self.client.complete.side_effect = [
+            plan("add_tasks", "case-000"), receipt(draft),
+            plan("add_tasks", "case-000"), receipt({**draft, "input": '["one","one"]'}),
+        ]
+
+        def request(path):
+            path.mkdir()
+            return propose(
+                self.client, "model", path, mode="both", goal=GOAL,
+                contract=ctx.contract, source=WEAK, development=dev, history=[],
+            )
+
+        proposal = request(self.root / "fresh")
+        self.assertEqual(proposal.action, "add_tasks")
+        self.assertEqual(proposal.probes, ({
+            "dimension": "distinct spellings", "input": ["X", "x"], "expected": 2,
+        },))
+        prompt = json.loads(self.client.complete.call_args.args[0].prompt)
+        self.assertEqual(prompt["development"], {k: d["input"] for k, d in dev.items()})
+        self.assertEqual(set(prompt), {"goal", "reason", "development"})
+        with self.assertRaisesRegex(evolution.InvalidExtension, "repeats"):
+            request(self.root / "repeat")
+        self.assertEqual(self.client.complete.call_count, 4)
 
     def test_malformed_probe_recovery_can_only_select_public_ids(self):
         ctx = self.context(GOOD, MIXED)

@@ -16,6 +16,7 @@ from .author import (
     input_issues,
     interface_issues,
     interface_spec,
+    transform_cases,
 )
 from .checks import (
     answers,
@@ -37,7 +38,6 @@ from .proposals import (
     REGRESSION,
     REVIEW,
     SIMULATE,
-    TRANSFORM,
     WITNESS,
     Proposal,
 )
@@ -165,7 +165,7 @@ class Calibration:
         )
         return source
 
-    def simulate(self, experiment, *, explore=False):
+    def simulate(self, experiment, *, explore=False, development=None):
         """Obtain a blind implementation before interpreting suspicious agreement."""
         trials = {
             k: t
@@ -175,7 +175,7 @@ class Calibration:
         sweep = self.coverage if explore else ()
         if (
             self.simulation_failed
-            or not (trials or sweep)
+            or not (trials or sweep or development)
             or (
                 not sweep
                 and not self.simulation
@@ -198,7 +198,8 @@ class Calibration:
         try:
             source = self.simulation or self.witness(
                 "simulation", SIMULATE, experiment.get("requirement", ""),
-                examples + [x for _, x in sweep[:4]],
+                examples + [x for _, x in sweep[:4]]
+                or [row["input"] for row in (development or {}).values()][:4],
             )
             results = answers(self.image, source, "reference", examples) if examples else []
         except DispatchError:
@@ -210,6 +211,19 @@ class Calibration:
         self.simulation = source
         for trial, result in zip(trials.values(), results, strict=True):
             trial["simulation"] = result
+        if development:
+            # Run the same blind code on scored examples. A failed experiment
+            # cannot suppress other observations or rewrite recorded labels.
+            try:
+                rows = answers(
+                    self.image, source, "reference", [d["input"] for d in development.values()]
+                )
+                experiment["development_simulation"] = {
+                    key: row for (key, d), row in zip(development.items(), rows, strict=True)
+                    if "answer" in row and (not d["passed"] or not matches(row, d["expected"]))
+                }
+            except (ValueError, TypeError, SyntaxError) as exc:
+                save(self.folder / "development-error.json", {"type": type(exc).__name__})
         if sweep:
             try:
                 compare(self.image, sweep, self.program, self.binding, source, experiment)
@@ -259,27 +273,8 @@ class Calibration:
             if not pending:
                 break
         if pending:
-            # A draft can echo the host's descriptive envelope instead of
-            # producing an input. Check only this public calling convention
-            # before consulting any private inputs, references or programs.
-            def transform(source):
-                public = list(pending.values())
-                try:
-                    rows = answers(self.image, source, "variant", public)
-                except ValueError:
-                    raise ValueError("Define a runnable Python function variant(case).") from None
-                for case, row in zip(public, rows, strict=True):
-                    if "error" in row or canonical_json(row["answer"]) == canonical_json(case):
-                        raise ValueError(
-                            "variant(case) failed or returned the whole case. Read case['input'], "
-                            "change it meaningfully while preserving the decision under test, "
-                            "and return only the new native input. Omit the host's wrapper."
-                        )
-                return rows
-
-            _, variants = author(
-                self.client, self.model, self.folder, "transform", TRANSFORM,
-                {**self.public, "development": pending}, transform,
+            variants = transform_cases(
+                self.client, self.model, self.folder, self.image, self.public, pending
             )
             for key, row in zip(pending, variants, strict=True):
                 if canonical_json(row["answer"]) in seen:

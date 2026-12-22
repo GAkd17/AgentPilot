@@ -19,11 +19,13 @@ original request for every explicit and implicit restriction before breaking
 an apparent pattern.
 
 Write concise Python 3.12 standard-library code defining generate(seed).
-The host runs it on integers 0 through 31. Return ONE pair [dimension, input]
-per call. Use a short description of the assumption being tested as dimension.
+The host runs it on integers 0 through 31. Return ONE Python pair per call.
+Assign a short description of the assumption being tested to dimension.
 Reuse it for variants of one failure mechanism. The input is a complete native
-JSON value. Never predict an answer. Return None to skip a seed or leave source
-empty if there is no meaningful gap.
+JSON value stored in data. End the function with this exact Python statement
+    return dimension, data
+Never predict an answer. Return None to skip a seed or leave source empty if
+there is no meaningful gap.
 
 Construct several different families by working backwards from an observable
 decision. Separate how facts are presented, how they must be processed and

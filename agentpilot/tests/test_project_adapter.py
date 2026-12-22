@@ -214,6 +214,25 @@ class ProjectTests(unittest.TestCase):
                 client,
             )
 
+    def test_replacement_that_only_runs_on_controls_can_be_repaired_without_labels(self):
+        client = Mock()
+        client.complete.side_effect = [
+            receipt({"source": "def reference(x): return len(set(x)) if len(x) < 3 else 1/0"}),
+            receipt({"source": "def reference(x): return len(set(x))"}),
+        ]
+        source, controls = author.resolve_controls(
+            "image", GOAL, "def reference(x): return len(x)", CONTRACT,
+            [[["a", "a"], 1, 2], [[], 0, 1]], self.root, "model", client,
+            development=[("repeat", ["unseen", "unseen", "unseen"])],
+        )
+        checks.check_controls("image", source, controls)
+        self.assertEqual(client.complete.call_count, 2)
+        prompt = json.loads(client.complete.call_args.args[0].prompt)
+        self.assertIn("raised on a public input", prompt["preparation_error"])
+        self.assertNotIn("unseen", str(prompt))
+        self.assertNotIn("controls", prompt)
+        self.assertNotIn("expected", prompt)
+
     def test_review_repairs_an_observed_contradiction_before_freezing_the_suite(self):
         client = Mock()
         client.complete.side_effect = [
@@ -423,6 +442,29 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(list(retry["development"]), ["case_0"])
         self.assertIn("at least two words", retry["errors"]["case_0"])
         self.assertNotIn("keep", json.dumps(retry))
+
+    def test_private_generation_can_transform_only_missing_examples_in_the_sandbox(self):
+        client = Mock()
+        client.complete.side_effect = [
+            receipt({"case_0": "broken", "case_1": '["hidden","pair"]'}),
+            receipt({"case_0": "broken"}),
+            receipt({"case_0": "['broken']"}),
+            receipt({"source": "def variant(case): return case['input']"}),
+            receipt({"source": "def variant(case): return 'wrong type'"}),
+            receipt({"source": "def variant(case): return case['input'] * 2"}),
+        ]
+        examples = [["repeat", ["x", "x"]], ["distinct", ["a", "b"]]]
+        source = author.pair_cases(
+            "image", GOAL, BASE, CONTRACT, examples, self.root, "model", client,
+            spec=COMPATIBLE,
+        )
+        _, pairs, _ = run_fixture("image", source + "\nCONTRACT='words'", "design")
+        self.assertEqual([x[2] for x in pairs], [["x"] * 4, ["hidden", "pair"]])
+        for call in client.complete.call_args_list[3:]:
+            payload = json.loads(call.args[0].prompt)
+            self.assertEqual(list(payload["development"]), ["case_0"])
+            self.assertNotIn("hidden", str(payload))
+            self.assertNotIn("reference", str(payload))
 
     def test_input_check_cannot_invent_constraints(self):
         spec = {

@@ -156,13 +156,24 @@ NATIVE_VALUES = """The host handles JSON serialization. The argument is already 
 including when it is a plain string. Return the native Python result directly.
 Only parse or encode embedded content when the user explicitly requires it."""
 
-REPAIR = f"""Write a second independent reference implementation from the user's goal
-and public contract. Attend to exceptions in the requirements. Return complete standalone
-Python 3.12 stdlib source defining reference(data) and any necessary helpers.
+REPAIR = f"""In the source field write the complete Python 3.12 code itself.
+The host executes this string directly. Start with def reference(data): and
+put any standard-library imports inside it. Never return a filename or path.
+Derive an independent reference implementation from the original goal.
+Use the public contract for the JSON interface. A function name mentioned by
+the caller describes their program. This separate function is named reference.
+Check the effect of each exception on the final result. Trace one small legal
+input from the caller's argument to the exact returned value.
 {NATIVE_VALUES}
-No CONTRACT, development, tasks, controls, solve, markdown or explanation. Do not hard-code answers."""
+No tests, examples, printing, I/O, markdown or explanation. Never hard-code answers."""
 
-COMPARISON = """For each field in 'development' create one new comparison INPUT for that
+COMPARISON = r"""Write test inputs only. First check the top-level type of every input.
+An array stays an array even if it contains just one string. Use JSON double
+quotes, never Python single quotes or expressions. For example the response
+field for an array of strings could look like "case_0":"[\"a\",\"b\"]".
+Use compact cases, no long repeated runs.
+
+For each field in 'development' create one new comparison INPUT for that
 dimension. For keys in text_fields return the input string itself, with no extra
 layer of quotes. For all other keys return the JSON-encoded input as a string. Give only
 the new input, no dimension, code or answer. Vary the scenario, structure and boundaries.
@@ -178,6 +189,21 @@ even if an example is misleading. Do not include any test labels.
 Each development entry has a dimension and an input. If input is an object,
 return the entire object encoded as JSON, even if one field contains text.
 Only keys explicitly listed in text_fields can return unencoded strings."""
+
+TRANSFORM = """Begin source with def variant(case): and return only the NEW
+native input. Write a test input generator, never a solution to the user's
+task. Do not return a dictionary wrapping the input or include a label.
+The proposed inputs were not distinct or could not be decoded.
+Write a short deterministic Python 3.12 function variant(case) that transforms
+case["input"] into a new, concrete input for the same behavior. The cases in
+development are public examples. Use case["dimension"] to identify what to
+preserve. Choose a general transformation, such as a consistent remapping of
+values that preserves the critical relationships. Check the user's domain.
+The returned input must differ from the original and the other examples.
+Check the transformation on every supplied case. When a change would leave
+the input identical, construct another legal scenario exercising the same
+rule or a nearby interaction. Vary the surrounding context as well.
+Return Python source only. No expected outputs, external access or randomness."""
 
 PROGRAM = f"""Write a complete, useful initial Python 3.12 standard-library implementation
 of the user's goal following the public contract. Define solve(data) returning a JSON value.
@@ -460,7 +486,9 @@ def independent_controls(image, goal, source, contract, dev, results, folder, mo
         except ControlMismatch:
             # Long result lists are error-prone to enumerate by hand. A separate
             # implementation can adjudicate without seeing cases or either answer.
-            return resolve_controls(image, goal, source, contract, controls, folder, model, client)
+            return resolve_controls(
+                image, goal, source, contract, controls, folder, model, client, development=dev
+            )
         save(folder / f"controls-{attempt}-error.json", {"error": issue})
         if attempt == 2:
             raise ValueError(f"independent control check failed: {issue}")
@@ -468,13 +496,27 @@ def independent_controls(image, goal, source, contract, dev, results, folder, mo
         request["attempt"] = attempt + 2
 
 
-def resolve_controls(image, goal, source, contract, controls, folder, model, client):
+def resolve_controls(
+    image, goal, source, contract, controls, folder, model, client, *, development=()
+):
     inputs = [x for x, _, _ in controls]
+    original = answers(image, source, "reference", inputs)
+    if any("error" in row for row in original):
+        raise ValueError("original reference failed on a control")
 
     def verify(candidate):
         results = answers(image, candidate, "reference", inputs)
         if any("error" in row for row in results):
             raise ValueError("independent reference failed on a control")
+        if development and canonical_json(original) != canonical_json(results):
+            # Only a potential replacement needs to run beyond the controls.
+            # Fail inside the author's retry budget, before the answer review.
+            rows = answers(image, candidate, "reference", [x for _, x in development])
+            if any("error" in row for row in rows):
+                raise ValueError(
+                    "The reference raised on a public input. Check the full domain, "
+                    "including nontrivial interactions. Return complete runnable code."
+                )
         return results
 
     alternate, results = author(
@@ -487,7 +529,6 @@ def resolve_controls(image, goal, source, contract, controls, folder, model, cli
         verify,
         as_reference=True,
     )
-    original = verify(source)
     if canonical_json(original) == canonical_json(results):
         # Keep the independently observed regression as the negative example.
         controls = [
@@ -582,12 +623,45 @@ def comparison_request(examples):
     }
 
 
+def transform_cases(client, model, folder, image, context, examples, *, validate=None):
+    """Derive native inputs from public examples in the existing variant sandbox."""
+    def transform(source):
+        public = list(examples.values())
+        try:
+            rows = answers(image, source, "variant", public)
+        except ValueError:
+            raise ValueError("Define a runnable Python function variant(case).") from None
+        for case, row in zip(public, rows, strict=True):
+            if "error" in row or canonical_json(row["answer"]) == canonical_json(case):
+                raise ValueError(
+                    "variant(case) failed or returned the whole case. Read case['input'], "
+                    "change it meaningfully while preserving the decision under test, "
+                    "and return only the new native input. Omit the host's wrapper."
+                )
+        if validate:
+            validate([r["answer"] for r in rows])
+        return rows
+
+    _, variants = author(
+        client, model, folder, "transform", TRANSFORM,
+        {**context, "development": examples}, transform,
+    )
+    return variants
+
+
 def pair_cases(image, goal, base, contract, dev, folder, model, client, *, spec=None):
-    """Keep valid inputs. Request replacements only for collisions and bad JSON."""
+    """Keep accepted pairs and repair only missing inputs, without disclosing them."""
     seen = {canonical_json(x) for _, x in dev}
     pending = {f"case_{i}": row for i, row in enumerate(dev)}
     accepted = {}
     errors = {}
+
+    def issues(values):
+        results = answers(image, base, "reference", values)
+        if spec:
+            return interface_issues(image, spec, goal, values, results)
+        return (r.get("error") for r in results)
+
     for attempt in range(3):
         path = folder / f"comparison-{attempt}.json"
         request = comparison_request(pending)
@@ -608,8 +682,6 @@ def pair_cases(image, goal, base, contract, dev, folder, model, client, *, spec=
                 tuple(pending),
             )
         except InvalidResponse as exc:
-            if attempt == 2:
-                raise
             errors = {"model": str(exc)}
             continue
         errors = {}
@@ -630,22 +702,32 @@ def pair_cases(image, goal, base, contract, dev, folder, model, client, *, spec=
             seen.add(encoded)
             proposals[key] = value
         if proposals:
-            results = answers(image, base, "reference", list(proposals.values()))
-            issues = (
-                interface_issues(image, spec, goal, list(proposals.values()), results)
-                if spec else (r.get("error") for r in results)
-            )
-            for (key, value), issue in zip(proposals.items(), issues, strict=True):
+            for (key, value), issue in zip(
+                proposals.items(), issues(list(proposals.values())), strict=True
+            ):
                 if issue:
                     errors[key] = issue
                 else:
                     accepted[key] = value
                     del pending[key]
         if not pending:
-            rows = [[dim, x, accepted[f"case_{i}"]] for i, (dim, x) in enumerate(dev)]
-            return base + "\n\ndef tasks():\n    return " + pformat(rows, width=96) + "\n"
+            break
         save(folder / f"comparison-{attempt}-error.json", errors)
-    raise ValueError(f"could not produce distinct comparison inputs: {errors}")
+    if pending:
+        def validate(values):
+            keys = {canonical_json(x) for x in values}
+            if len(keys) != len(values) or not keys.isdisjoint(seen):
+                raise ValueError("Produce distinct new inputs while preserving the tested behavior.")
+            if any(issues(values)):
+                raise ValueError("Check each variant against the full input and output contract.")
+
+        variants = transform_cases(
+            client, model, folder, image, {"goal": goal, "contract": contract},
+            comparison_request(pending)["development"], validate=validate,
+        )
+        accepted.update((k, row["answer"]) for k, row in zip(pending, variants, strict=True))
+    rows = [[dim, x, accepted[f"case_{i}"]] for i, (dim, x) in enumerate(dev)]
+    return base + "\n\ndef tasks():\n    return " + pformat(rows, width=96) + "\n"
 
 
 def prepare_inputs(image, goal, program, adapter, folder, model, client):
