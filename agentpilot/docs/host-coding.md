@@ -163,8 +163,12 @@ agentpilot project prepare \
   across all inputs, preserving any agreed control. Either implementation can
   qualify. A separate property must quote the goal, refute every displaced
   control answer in both execution orders and flag no proposed public result.
-  Neither call gets the competing answers. Failure stops preparation. This
-  recovery path never changes a supplied adapter or its controls.
+  Neither call gets the competing answers. Once both halves of the suite
+  are frozen, the host replays that same goal-only implementation locally in
+  both orders. It must reproduce every final answer, including the private
+  comparisons. A mismatch stops preparation before program generation.
+  No new draws or model calls can use these results. This recovery path
+  never changes a supplied adapter or its controls.
   An independent check compares development results against the
   goal. A disputed answer requires an independent computation before the
   grader can change.

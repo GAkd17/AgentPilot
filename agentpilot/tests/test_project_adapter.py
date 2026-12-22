@@ -195,7 +195,7 @@ class ProjectTests(unittest.TestCase):
     def test_two_implementations_can_detect_a_bad_model_control(self):
         client = Mock()
         client.complete.return_value = receipt({"source": "def reference(x): return len(set(x))"})
-        original, controls = author.resolve_controls(
+        original, controls, confirmation = author.resolve_controls(
             "image",
             GOAL,
             BASE,
@@ -206,6 +206,7 @@ class ProjectTests(unittest.TestCase):
             client,
         )
         self.assertEqual(original, BASE)
+        self.assertIsNone(confirmation)
         self.assertEqual(controls, [[["a", "a"], 1, 2], [[], 0, 1]])
         self.assertEqual(
             json.loads(client.complete.call_args.args[0].prompt), {"goal": GOAL, "contract": CONTRACT}
@@ -214,7 +215,7 @@ class ProjectTests(unittest.TestCase):
     def test_blind_reference_can_use_public_entry_point_without_replacing_an_explicit_one(self):
         client = Mock()
         client.complete.return_value = receipt({"source": "def solve(x): return len(set(x))"})
-        source, controls = author.resolve_controls(
+        source, controls, _ = author.resolve_controls(
             "image", GOAL, PROGRAM + "\nreference = solve", CONTRACT,
             [[["a", "a"], 1, 2], [[], 0, 1]], self.root, "model", client,
         )
@@ -253,10 +254,11 @@ class ProjectTests(unittest.TestCase):
         }
         other = "def reference(x): return len(dict.fromkeys(x))"
         client.complete.side_effect = [first, receipt({"source": other}), receipt(proof)]
-        source, controls = author.resolve_controls(
+        source, controls, confirmation = author.resolve_controls(
             "image", GOAL, "def reference(x): return len(x)", CONTRACT,
             [control, [[], 0, 1]], self.root, "model", client, development=dev,
         )
+        self.assertEqual(confirmation, other)
         checks.check_controls("image", source, controls)
         self.assertEqual(controls[0], [control[0], 1, 8])
         prompts = [json.loads(call.args[0].prompt) for call in client.complete.call_args_list]
@@ -269,11 +271,12 @@ class ProjectTests(unittest.TestCase):
             receipt({"source": "def reference(x): return len(x)"}),
             receipt({"source": other}), receipt(proof),
         ]
-        retained, corrected = author.resolve_controls(
+        retained, corrected, confirmation = author.resolve_controls(
             "image", GOAL, original, CONTRACT, [control, [[], 0, 1]], keep,
             "model", client, development=dev,
         )
         self.assertEqual(retained, original)
+        self.assertEqual(confirmation, other)
         self.assertEqual(controls, corrected)
         for i, (rule, check) in enumerate((
             ({**proof, "requirement": "unquoted"}, None),
@@ -294,6 +297,41 @@ class ProjectTests(unittest.TestCase):
                         [control, [[], 0, 1]], path, "model", client, development=dev,
                     )
 
+    def test_recovered_controls_need_private_agreement_before_generating_a_program(self):
+        for fold in (True, False):
+            with self.subTest(fold=fold):
+                args = self.inputs()
+                args.update(program=None, adapter=None, output=self.root / str(fold))
+                draft = BASE.replace("set(data)", "{w.lower() for w in data}") if fold else BASE
+                model = self.client.return_value
+                model.complete.reset_mock()
+                model.complete.side_effect = [
+                    receipt({"source": draft, "contract": CONTRACT, "blocked": "none"}),
+                    receipt(COMPATIBLE),
+                    receipt({"correct_0": "8", "wrong_0": "2", "correct_1": "0", "wrong_1": "1"}),
+                    receipt({"source": "def reference(x): return len(x)"}),
+                    receipt({"source": "def reference(x): return len(dict.fromkeys(x))"}),
+                    receipt({
+                        "requirement": "unique words", "finding": "Count every word once.",
+                        "invariant": "def violation(p): return 'count' if len(set(p[0]))!=p[1] else None",
+                    }),
+                    receipt({"case": "none", "issue": "", "expected": ""}),
+                    receipt({"case_0": '["HIDDEN","hidden"]', "case_1": '["private"]'}),
+                    receipt({"source": PROGRAM}),
+                ]
+                if fold:
+                    with self.assertRaisesRegex(checks.ControlMismatch, "frozen suite") as caught:
+                        prepare(**args, generate_missing=True)
+                    self.assertNotIn("hidden", str(caught.exception))
+                    self.assertFalse((args["output"] / "runtime.toml").exists())
+                    self.assertEqual(model.complete.call_count, 8)
+                else:
+                    self.assertEqual(prepare(**args, generate_missing=True)["pairs"], 2)
+                    self.assertEqual(model.complete.call_count, 9)
+                prompts = [c.args[0].prompt for c in model.complete.call_args_list]
+                self.assertNotIn("hidden", str(prompts))
+                self.assertNotIn("private", str(prompts))
+
     def test_control_recheck_cannot_reverse_other_agreed_answers(self):
         client = Mock()
         client.complete.return_value = receipt({"source": "def reference(x): return 1"})
@@ -311,7 +349,7 @@ class ProjectTests(unittest.TestCase):
             receipt({"source": "def reference(x): return len(set(x)) if len(x) < 3 else 1/0"}),
             receipt({"source": "def reference(x): return len(set(x))"}),
         ]
-        source, controls = author.resolve_controls(
+        source, controls, _ = author.resolve_controls(
             "image", GOAL, "def reference(x): return len(x)", CONTRACT,
             [[["a", "a"], 1, 2], [[], 0, 1]], self.root, "model", client,
             development=[("repeat", ["unseen", "unseen", "unseen"])],

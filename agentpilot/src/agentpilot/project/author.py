@@ -560,7 +560,7 @@ def independent_controls(image, goal, source, contract, dev, results, folder, mo
                         raise InvalidResponse("Choose contrasting negative controls.", cost)
                     controls[i][2] = stale
             check_controls(image, source, controls)
-            return source, controls
+            return source, controls, None
         except (InvalidResponse, json.JSONDecodeError) as exc:
             issue = str(exc)
         except ControlMismatch:
@@ -636,7 +636,7 @@ def _resolve_control_conflict(
             [(x, row["answer"]) for x, row in zip(inputs, revised, strict=True)],
             disputed, controls=True,
         ):
-            return candidate, rows
+            return candidate, rows, check
         break
     raise ControlMismatch("Independent evidence did not resolve generated controls.")
 
@@ -674,12 +674,13 @@ def resolve_controls(
         verify,
         as_reference=True,
     )
+    confirmation = None
     if canonical_json(original) != canonical_json(results):
         replacement = alternate + "\nCONTRACT = " + repr(contract) + "\n"
         if all(matches(r, c[1]) for r, c in zip(results, controls, strict=True)):
             source = replacement
         else:
-            source, results = _resolve_control_conflict(
+            source, results, confirmation = _resolve_control_conflict(
                 image, goal, controls, source, original, replacement, results,
                 development, folder, model, client,
             )
@@ -689,7 +690,18 @@ def resolve_controls(
         for (x, manual, wrong), row in zip(controls, results, strict=True)
     ]
     check_controls(image, source, controls)
-    return source, controls
+    return source, controls, confirmation
+
+
+def _verify_recovery(image, confirmation, suite):
+    """Veto a coincidental public agreement. Never redraw or disclose a failed pair."""
+    cases = [json.loads(c.specification) for c in (*suite.development, *suite.validation)]
+    for ordered in (cases, cases[::-1]):
+        results = answers(image, confirmation, "reference", [c["input"] for c in ordered])
+        if not all(
+            matches(row, case["expected"]) for row, case in zip(results, ordered, strict=True)
+        ):
+            raise ControlMismatch("Independent confirmation failed on the frozen suite.")
 
 
 def review_reference(image, goal, base, contract, dev, controls, folder, model, client):
@@ -932,6 +944,7 @@ def _repair_inputs(client, model, folder, image, goal, spec, dev, results):
 
 
 def prepare_inputs(image, goal, program, adapter, folder, model, client):
+    confirmation = None
     if adapter is None:
         request = {"goal": goal}
         if program is not None:
@@ -981,7 +994,7 @@ def prepare_inputs(image, goal, program, adapter, folder, model, client):
                 raise ValueError("Repaired public inputs changed on replay.")
 
         draft = base
-        base, controls = independent_controls(
+        base, controls, confirmation = independent_controls(
             image, goal, base, contract, dev, results, folder, model, client
         )
         base = review_reference(image, goal, base, contract, dev, controls, folder, model, client)
@@ -993,6 +1006,8 @@ def prepare_inputs(image, goal, program, adapter, folder, model, client):
         adapter = pair_cases(image, goal, base, contract, dev, folder, model, client, spec=spec)
     evaluation = design(image, goal, adapter)
     contract, suite, controls = evaluation
+    if confirmation is not None:
+        _verify_recovery(image, confirmation, suite)
 
     def smoke(source):
         functions(source)
