@@ -401,6 +401,12 @@ Checks run in the same isolated Docker environment. The worker
 never receives the grader, control implementations or private comparison rows.
 Different model calls can still share a mistake or reject a valid correction.
 
+After a verified correction to a generated evaluator, subsequent open snapshots
+carry `repaired_evaluator`. The original description stays in the binding for
+audit. The program proposer, worker, later reviews and blind samplers use the
+original request and public examples without the superseded description.
+Supplied contracts stay in force.
+
 Each accepted change creates a new evaluation version, private Git seed, run and
 policy store. The controller remeasures the initial program and admitted candidates
 on the new suite before selecting a seed. Within a version the same run continues.
@@ -495,11 +501,15 @@ ordinary ranking throughout.
    ask the proposer to derive it again from the goal alone. An unresolved
    mismatch keeps the original program. This structural check cannot prove
    that the predicate covers all the user's requirements.
-3. From the goal and public contract, independently draft one sampler for
+3. From the goal and public interface, independently draft one sampler for
    ordinary usage and one for challenging interactions. Neither sees programs,
-   scores or previous tests. Pilot each on 16 seeds. If invalid draws leave
+   scores or private cases. After a correction the host supplies up to four
+   unlabeled development inputs as format hints, excluding protected values.
+   Pilot each on 16 seeds. If invalid draws leave
    a single repeated fallback or no valid input, request a repair before
-   scoring. The repair can cite the failed input requirement. If the two
+   scoring. The repair can cite the failed input requirement. For a generated
+   evaluator, sampler retries use the goal and the same kind of public format
+   hints without the previous draft or generated description. If the two
    primary samplers produce the same set of valid pilot inputs, even in
    different orders, ask for a different construction within the existing
    draft limit. Persistent duplication blocks confirmation. Different pilot

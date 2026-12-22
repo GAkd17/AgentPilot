@@ -69,7 +69,7 @@ snapshot = "{identity}"
 
 def prepare(
     *, goal, program, adapter, output, model, generate_missing=False, _parent_snapshot=None,
-    _screen_feedback=None, _coverage=(),
+    _screen_feedback=None, _coverage=(), _repaired=False,
 ):
     goal = require_text(goal, "goal")
     model = require_text(model, "model")
@@ -114,6 +114,10 @@ def prepare(
     }
     if generated and snapshot["screen_feedback"]:
         snapshot["summary_guidance"] = SUMMARY_GUIDANCE
+        if _repaired or (_parent_snapshot or {}).get("repaired_evaluator"):
+            # Keep the frozen binding intact. Its original prose may still
+            # describe the bug that independent execution just corrected.
+            snapshot["repaired_evaluator"] = True
         if _coverage:
             examples = unscored_inputs(_coverage, suite, controls)
             if examples:

@@ -47,6 +47,13 @@ objectives, arrange equality on the earlier ones so that each later rule can
 matter. Include both sides of the decisive condition. Use the generator to
 vary these relationships, not merely the surface values.
 
+Name each dimension after a contrast that its code actually constructs.
+Pick the relationship first, build the smallest inputs that force it and
+randomize only the remaining degrees of freedom. Do not rely on a chance
+collision. Where a value has a special meaning, make a case in which using
+its raw representation would change the decision. Trace which two results
+would differ. Revise the construction if you cannot tell them apart.
+
 Use a local random.Random(seed) with explicit imports. Vary both the structure
 and the surrounding data on every draw. Keep it small enough to explain.
 Never cycle through a catalog of literal examples. A generic edge case can

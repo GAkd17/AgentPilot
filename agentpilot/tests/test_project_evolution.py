@@ -1030,6 +1030,25 @@ class EvolutionTests(unittest.TestCase):
             self.assertEqual(trial.snapshot["baseline"], seed.snapshot["baseline"])
             self.assertEqual(trial.suite, seed.suite)
 
+    def test_freezing_a_repaired_grader_preserves_the_binding_but_retires_its_description(self):
+        seed = evolution.Project.read(self.seed())
+        for origin in ("supplied", "generated"):
+            seed.snapshot["evaluation_origin"] = origin
+            corrected = seed.fork(
+                self.root / origin, seed.source, seed.binding, seed.suite,
+                screen_feedback=True, repaired=True,
+            )
+            later = corrected.fork(
+                self.root / (origin + "-later"), seed.source, seed.binding, seed.suite
+            )
+            for project in (corrected, later):
+                self.assertEqual(project.binding, seed.binding)
+                self.assertEqual(project.snapshot["contract"], seed.snapshot["contract"])
+                self.assertEqual(bool(project.snapshot.get("repaired_evaluator")), origin == "generated")
+        context = self.context()
+        context.repaired = True
+        self.assertEqual(context.public, {"goal": GOAL})
+
     def test_coverage_suppresses_the_entire_batch_on_collision_without_feedback(self):
         project = evolution.Project.read(self.seed())
         for i, value in enumerate((["private"], ["x", "x"])):

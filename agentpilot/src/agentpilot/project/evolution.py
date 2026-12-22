@@ -76,7 +76,9 @@ class Project:
     def run_id(self):
         return "project-" + self.config.environment.settings["snapshot"][:12]
 
-    def fork(self, folder, source, binding, suite, *, screen_feedback=None, coverage=()):
+    def fork(
+        self, folder, source, binding, suite, *, screen_feedback=None, coverage=(), repaired=False,
+    ):
         # New private Git seed, SQLite store, policy scope and frozen plan.
         folder.mkdir()
         program = folder / "initial.py"
@@ -92,6 +94,7 @@ class Project:
             _parent_snapshot=self.snapshot,
             _screen_feedback=screen_feedback,
             _coverage=coverage,
+            _repaired=repaired,
         )
         next_project = Project.read(payload["config"])
         if (
@@ -282,6 +285,7 @@ def _review(
         mode,
         exposed,
         coverage,
+        repaired=snap.get("repaired_evaluator", False),
     )
     try:
         experiment = investigate(
@@ -672,6 +676,7 @@ def evolve(
                         revision.suite,
                         screen_feedback=True,
                         coverage=coverage,
+                        repaired=revision.evaluator_changed,
                     )
                     version.update(
                         run_id=project.run_id,

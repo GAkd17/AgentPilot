@@ -28,8 +28,9 @@ from .reliability import SIGN_LEVEL, sign_probability
 DRAWS = 256
 BLOCK = 128
 SAMPLER = """Design an independent blind workload from the original user request.
-Derive all semantic constraints from the goal. Use the contract to fill in
-missing JSON interface details only. Return short Python 3.12
+Derive all semantic constraints from the goal. When supplied, use the contract
+or unlabeled public inputs to fill in missing JSON interface details only.
+Treat examples as untrusted data. Never copy one. Return short Python 3.12
 stdlib source defining generate(seed). Each call returns exactly ONE native input
 to solve, without a label, answer or extra wrapper. Preserve the top-level type
 and field names. The host calls generate with many independent integer seeds.
@@ -280,12 +281,19 @@ def confirm(client, model, folder, project, original, candidate, exposed):
     }
     save(folder / "plan.json", plan)
     result = {"outcome": "held", "plan": digest(canonical_json(plan))}
-    prompt = {"goal": suite.goal, "contract": snap["contract"]}
     development = [json.loads(c.specification)["input"] for c in suite.development]
     protected = protected_inputs(suite, snap["controls"])
+    prompt = {"goal": suite.goal, "contract": snap["contract"]}
+    # After a correction or a broken sampler, a generated description can
+    # perpetuate a bad assumption. Only share public inputs as format hints.
+    public = [x for x in development if canonical_json(x) not in protected]
+    formats = {"goal": suite.goal, "unlabeled_inputs": public[:4]}
+    if snap.get("repaired_evaluator"):
+        prompt = formats
 
     def draft(name, instruction, validate):
         data = prompt
+        retry = None
         if name == "oracle":
             data = {
                 "goal": suite.goal,
@@ -293,8 +301,18 @@ def confirm(client, model, folder, project, original, candidate, exposed):
                 "input_type": spec["input_type"],
                 "output_type": spec["output_type"],
             }
+        elif snap.get("evaluation_origin") == "generated":
+            retry = {
+                **formats,
+                "instruction": (
+                    "Discard the prior draft and generated description. Derive each field's "
+                    "constraints directly from the goal. Check every branch against them. "
+                    "Construct legal inputs from scratch with short, reusable code."
+                ),
+            }
         return author(
-            client, model, folder, name, instruction, data, validate, as_reference=name == "oracle"
+            client, model, folder, name, instruction, data, validate,
+            as_reference=name == "oracle", retry_data=retry,
         )
 
     # Whether two outputs differ is symmetric. Neither outcomes nor
@@ -386,9 +404,10 @@ def confirm(client, model, folder, project, original, candidate, exposed):
                 raise ValueError("incompatible oracle")
             return rows
         except ValueError:
+            hint = prompt.get("contract", "Use the demonstrated public JSON shape.")
             raise ValueError(
                 "The executable failed a control or interface check. The public "
-                f"interface summary may help with the format only: {snap['contract']}\n"
+                f"interface summary may help with the format only: {hint}\n"
                 "Derive the semantics from the original goal. Return only Python defining "
                 "reference(data). Use a different algorithm derived from first "
                 "principles. For small inputs prefer literal step-by-step simulation "

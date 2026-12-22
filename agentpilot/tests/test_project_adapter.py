@@ -185,6 +185,13 @@ class ProjectTests(unittest.TestCase):
         self.assertIn("distinct inputs", retry["instruction"])
         self.assertNotIn("previous_source", retry)
 
+    def test_plain_language_marker_does_not_become_an_executable_statement(self):
+        code = "python\nimport json\ndef violation(data): return None"
+        spec = {**COMPATIBLE, "input_check": code}
+        self.assertTrue(author._can_report(spec))
+        self.assertEqual(list(author.input_issues("image", spec, GOAL, [["a"]])), [None])
+        self.assertEqual(author.source_text("python = 3\nprint(python)"), "python = 3\nprint(python)")
+
     def test_two_implementations_can_detect_a_bad_model_control(self):
         client = Mock()
         client.complete.return_value = receipt({"source": "def reference(x): return len(set(x))"})

@@ -107,6 +107,7 @@ class Calibration:
     mode: str
     exposed: set[str] = field(default_factory=set)
     coverage: tuple = ()
+    repaired: bool = False
     simulation: str | None = field(default=None, init=False)
     simulation_failed: bool = field(default=False, init=False)
     unresolved: dict = field(default_factory=dict, init=False)
@@ -114,6 +115,8 @@ class Calibration:
 
     @property
     def public(self):
+        if self.repaired:
+            return {"goal": self.suite.goal}
         return {"goal": self.suite.goal, "contract": self.contract}
 
     def request(self, role, prompt, data, fields):

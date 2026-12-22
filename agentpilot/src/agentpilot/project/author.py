@@ -247,6 +247,8 @@ def source_text(source):
     lines = source.strip().splitlines()
     if len(lines) >= 3 and lines[0] in ("```python", "```") and lines[-1] == "```":
         return "\n".join(lines[1:-1]) + "\n"
+    if len(lines) > 1 and lines[0].strip().lower() in ("python", "python3"):
+        return "\n".join(lines[1:]) + "\n"
     return source
 
 
@@ -264,9 +266,12 @@ def reference_source(source):
     return source
 
 
-def author(client, model, folder, role, instruction, data, validate, *, as_reference=False):
+def author(
+    client, model, folder, role, instruction, data, validate, *,
+    as_reference=False, retry_data=None,
+):
     """Repair preparation errors only. A measured wrong answer is a valid baseline."""
-    original = data
+    original = data if retry_data is None else retry_data
     for attempt in range(3):
         path = folder / f"{role}-{attempt}.json"
         fields = ("source", "contract", "blocked") if role == "adapter" else ("source",)
@@ -312,6 +317,8 @@ def author(client, model, folder, role, instruction, data, validate, *, as_refer
                     "Rebuild the adapter from the original goal. Apply the corrected "
                     "interface to every example as well as the reference function."
                 )
+            elif retry_data is not None:
+                continue
             elif attempt == 0:
                 data["previous_source"] = source
             else:

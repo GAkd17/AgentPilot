@@ -192,6 +192,11 @@ including any exceptions to the general rule, before returning it. Where exact
 comparisons matter, keep intermediate quantities exact until the requested
 conversion. Resolve precedence from the full request, including what happens
 when several rules apply at once.
+For an ordering or preference, first translate each clause into its own
+comparison in code. Test the comparison mentally on two outcomes where
+only that clause decides. Does the language's default comparison of the
+returned values implement the stated rule? If not, keep the decision
+criteria separate from the output representation.
 Return general Python 3.12 standard-library code defining reference(data). Never
 recognize specific inputs. Do not include tests, prints, I/O or external access."""
 

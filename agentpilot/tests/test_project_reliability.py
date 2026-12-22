@@ -491,6 +491,34 @@ class ConfirmationTests(unittest.TestCase):
         self.assertNotIn("fallback", repair["preparation_error"])
         self.assertNotIn("private", str(repair))
 
+    def test_bad_generated_contract_cannot_anchor_sampler_repairs(self):
+        self.project.snapshot.update(evaluation_origin="generated", contract="stale interpretation")
+        self.client.complete.side_effect = [
+            receipt(COMPATIBLE),
+            receipt({"source": "def generate(seed): return 'wrong shape'"}),
+            receipt({"source": "def generate(seed): return ['u'+str(seed)] * 2"}),
+            receipt({"source": "def generate(seed): return ['v'+str(seed)] * 3"}),
+            receipt({"source": REFERENCE}),
+        ]
+        result = confirmation.confirm(
+            self.client, "model", self.root / "repair", self.project, PROGRAM, GOOD, set()
+        )
+        self.assertEqual(result["outcome"], "confirmed")
+        retry = json.loads(self.client.complete.call_args_list[2].args[0].prompt)
+        self.assertIn("unlabeled_inputs", retry)
+        self.assertNotIn("contract", retry)
+        self.assertNotIn("previous_source", retry)
+        self.assertNotIn("private", str(retry))
+
+    def test_repaired_grader_does_not_pass_stale_prose_to_confirmation(self):
+        self.project.snapshot.update(
+            evaluation_origin="generated", repaired_evaluator=True, contract="stale interpretation"
+        )
+        result = self.compare("['a'+str(seed)] * 2", "['b'+str(seed)] * 2")
+        self.assertEqual(result["outcome"], "confirmed")
+        for call in self.client.complete.call_args_list:
+            self.assertNotIn("stale interpretation", call.args[0].prompt)
+
     def test_blocked_execution_checks_every_item_and_rejects_instability(self):
         values = list(range(2 * confirmation.BLOCK + 1))
         with patch.object(confirmation, "answers", wraps=checks.answers) as calls:
