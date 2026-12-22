@@ -611,8 +611,8 @@ ordinary ranking throughout.
    and up to eight unlabeled pilot inputs. It receives no source code or
    answers. If a billed response is truncated or malformed, allow one
    compact response using exactly the same input. A failed execution or a
-   control disagreement cannot trigger this retry. Check the reconstruction on controls and
-   run it on pilots in both orders. A proposed replacement must preserve
+   control disagreement cannot trigger this retry. Check the reconstruction
+   on controls and run it on pilots in both orders. A replacement must preserve
    every previously uncontested pilot result.
 
    If both independent implementations agree on every disputed pilot, ask
@@ -622,9 +622,14 @@ ordinary ranking throughout.
    the diagnostic pilots in both orders. A reproducible violation confined
    to disputed inputs allows one new derivation from the goal, quoted rule,
    types and unlabeled examples. This derivation sees no code or verdict.
-   Require it to clear the same check, pass controls, run stably and survive
-   the separate distinguishing example below. The property alone cannot
-   authorize a switch.
+   If it still violates the property on an already challenged input, the
+   proposer may try one fresh implementation using the property code as
+   an untrusted diagnostic and the remaining unlabeled examples. The host
+   withholds prior implementations, actual outputs, grader and identities.
+   A new conflict alone cannot prompt a revision. Require
+   the final draft to clear the same check, pass controls, preserve all
+   uncontested results, run stably and survive the separate distinguishing
+   example below. The property alone cannot authorize a switch.
 
    If the two independent implementations differ only on disputed pilots,
    show the proposer both sources in anonymous order and a small set of
@@ -707,8 +712,8 @@ two sampler drafts and one executable
 reference. Each primary draft allows up to three attempts before measurement.
 Each workload can add one supplemental sampler request and one revision.
 A pilot conflict can add one blind reconstruction with one optional format
-recovery, one executable check,
-one further derivation for a shared error, one request for a distinguishing
+recovery, one executable check, one further derivation for a shared error
+with one possible revision, one request for a distinguishing
 example and one separate prediction for a shared error or selected pilot.
 Agreement between the active grader and the independent reference
 on all diagnostic pilots skips this investigation. The outer model handles

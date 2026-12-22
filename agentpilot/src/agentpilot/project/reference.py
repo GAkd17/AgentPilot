@@ -155,6 +155,25 @@ Return only general Python 3.12 standard-library code defining reference(data)
 in source. No I/O, tests, examples or markdown.
 {NATIVE_VALUES}"""
 
+REVISE = f"""Write a fresh implementation from the user's original goal.
+An earlier attempt failed the supplied check on the unlabeled inputs.
+The check is untrusted Python for a necessary property of [input, output].
+It can reject a plausible answer or miss a bug. Verify the property against
+the goal yourself. Never import, call or optimize for the checker.
+
+Work backwards from what makes a complete output possible. Build those
+outputs directly from the raw input facts, then apply the remaining user
+requirements. Keep the exact result of each operation unchanged. Compute
+any prerequisites for a later operation separately when it is considered.
+For bounded choices enumerate complete legal histories and rank their
+final results under every criterion. Try to refute your own implementation
+on a smaller example and on a nearby case where the check is silent.
+
+Return short general Python 3.12 standard-library code defining
+reference(data) in source. If the evidence cannot be reconciled with
+the goal, return empty source. No example matching, I/O, prints or tests.
+{NATIVE_VALUES}"""
+
 
 def _examples(values):
     """Keep diagnostic requests bounded, preferring small counterexamples."""
@@ -210,6 +229,8 @@ def investigate(
             ("source",),
         )
         source = reference_source(draft["source"])
+        if not source.strip():
+            raise ValueError("No independent implementation proposed.")
         outputs = validate(source)
         audit[name] = digest(source)
         differences = {
@@ -265,6 +286,19 @@ def investigate(
                 requirement=clause,
             )
             recheck = _violations(image, proof["invariant"], diagnostics, rows, alternative)
+            # Only a contradiction on an already challenged input can guide
+            # one revision. Never reveal agreement with the active evaluator.
+            remaining = [
+                conflicts[i] for i in issues if "alternative" in recheck.get(i, {})
+            ]
+            if remaining:
+                other, alternative, differences = derive(
+                    "revision", REVISE, _examples(remaining),
+                    requirement=clause, check=proof["invariant"],
+                )
+                recheck = _violations(
+                    image, proof["invariant"], diagnostics, rows, alternative
+                )
             if recheck.keys() != issues.keys() or any(
                 set(v) != {"original"} for v in recheck.values()
             ):

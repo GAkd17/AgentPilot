@@ -159,6 +159,7 @@ class ConfirmationTests(unittest.TestCase):
         invariant="",
         citation="unique words",
         reconsideration=None,
+        revision="",
         exposed=(),
         supplement="",
         refinement="",
@@ -187,6 +188,10 @@ class ConfirmationTests(unittest.TestCase):
                     return supplement
                 return receipt({"source": supplement})
             if "requirement" in data and "unlabeled_inputs" in data:
+                if "check" in data:
+                    if isinstance(revision, Exception):
+                        raise revision
+                    return receipt({"source": revision})
                 return receipt({"source": reconsideration})
             if set(data) == {"goal", "input"}:
                 if blind_prediction is not None:
@@ -700,6 +705,62 @@ class ConfirmationTests(unittest.TestCase):
         self.assertEqual(result["reference"]["frozen"], digest(faulty))
         self.assertEqual(result["outcome"], "held")
         self.assertEqual(self.client.complete.call_count, 9)
+
+    def test_shared_contradiction_can_guide_one_fresh_implementation_from_the_check(self):
+        wrong = "def reference(data): return 42 if 'z' in data else len(set(data))"
+        draft = "def reference(data): return 21 if 'z' in data else len(set(data))"
+        invariant = "def violation(p): return 'bad' if p[1]>10 else None"
+        result = self.compare(
+            "['z',str(seed)] * 2", "['y'+str(seed)] * 2",
+            oracle=wrong, invariant=invariant,
+            reconsideration=draft, revision=REFERENCE, assessment={},
+        )
+        self.assertEqual(result["reference"]["status"], "replaced")
+        self.assertEqual(result["reference"]["revision"], digest(REFERENCE))
+        self.assertEqual(result["outcome"], "confirmed")
+        prompts = [json.loads(c.args[0].prompt) for c in self.client.complete.call_args_list]
+        (retry,) = [p for p in prompts if "check" in p]
+        self.assertEqual(set(retry), {
+            "goal", "input_type", "output_type", "requirement", "unlabeled_inputs", "check",
+        })
+        self.assertEqual(retry["check"], invariant)
+        self.assertTrue(all(x[0] == "z" for x in retry["unlabeled_inputs"]))
+        self.assertEqual(prompts[-1], {"goal": GOAL, "input": ["z", "z"]})
+        for secret in (wrong, draft, ADAPTER, PROGRAM, GOOD, "private", "expected"):
+            self.assertNotIn(secret, str(retry))
+
+    def test_revising_a_failed_check_does_not_relax_the_witness_or_pilot_veto(self):
+        faulty = "def reference(data): return 42 if 'z' in data else len(set(data))"
+        for i, (draft, status) in enumerate((
+            (faulty, "unresolved"),
+            (REFERENCE, "unresolved"),
+            ("def reference(data): return 0 if data and data[0].startswith('y') else len(set(data))",
+             "new_conflict"),
+        )):
+            with self.subTest(status=status):
+                self.root = self.root / str(i)
+                self.root.mkdir()
+                self.client.complete.reset_mock()
+                result = self.compare(
+                    "['z',str(seed)] * 2", "['y'+str(seed)] * 2",
+                    oracle=faulty, invariant="def violation(p): return 'bad' if p[1]>10 else None",
+                    reconsideration=faulty, revision=draft, assessment={"witness": '["same"]'},
+                )
+                prompts = [json.loads(c.args[0].prompt) for c in self.client.complete.call_args_list]
+                self.assertEqual(sum("check" in p for p in prompts), 1)
+                self.assertEqual(result["reference"]["status"], status)
+                self.assertEqual(result["reference"]["frozen"], digest(faulty))
+                self.assertEqual(result["outcome"], "held")
+
+    def test_uncertain_revision_dispatch_cannot_be_retried_or_scored(self):
+        faulty = "def reference(data): return 42 if 'z' in data else len(set(data))"
+        with self.assertRaises(DispatchError):
+            self.compare(
+                "['z',str(seed)] * 2", "['y'+str(seed)] * 2",
+                oracle=faulty, invariant="def violation(p): return 'bad' if p[1]>10 else None",
+                reconsideration=faulty, revision=DispatchError("pending"),
+            )
+        self.assertFalse((self.root / "confirmation/cases.json").exists())
 
     def test_property_rejecting_agreed_inputs_cannot_reopen_the_reference(self):
         result = self.compare(
