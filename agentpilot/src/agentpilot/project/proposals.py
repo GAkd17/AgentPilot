@@ -418,14 +418,16 @@ mentally with its smallest legal input. If two inputs differ during processing
 but the user says that distinction disappears at the end, check the final
 representation. No prints or external access."""
 
-ADJUDICATE = """Resolve a specification dispute by writing a fresh executable oracle.
+ADJUDICATE = """In source write Python code, never a filename, path or description.
+Begin with def reference(data): and put imports inside the function.
+Resolve a specification dispute by writing a fresh executable oracle.
 Use the original-language goal as the source of truth. First derive the observable
 postcondition of the highlighted clause in your own words in a short code comment.
 Work backwards from what a caller should receive. Deliberately use a different
 representation for intermediate states and final results. A condition that
 governs processing need not be present in the result. Check that the final conversion
 to the returned JSON value enforces the postcondition for each unlabeled input and
-for other inputs of the same kind. The interface summary may be incomplete.
+for other inputs of the same kind. Do not infer constraints from the examples.
 Return full Python 3.12 standard-library code defining reference(data). Never branch
 on the examples. No external access."""
 

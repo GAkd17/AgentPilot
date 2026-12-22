@@ -633,7 +633,7 @@ class EvolutionTests(unittest.TestCase):
         self.assertEqual(revision.changed_answers, 2)
         last = json.loads(self.client.complete.call_args_list[-2].args[0].prompt)
         self.assertEqual(
-            set(last), {"goal", "contract", "highlighted_clause", "unlabeled_inputs"}
+            set(last), {"goal", "highlighted_clause", "unlabeled_inputs"}
         )
         self.assertEqual(last["unlabeled_inputs"], [["ONE", "one"]])
         self.assertEqual(last["highlighted_clause"], "unique words")
@@ -857,7 +857,7 @@ class EvolutionTests(unittest.TestCase):
         self.assertEqual(proposal.audit, examples)
         prompts = [json.loads(c.args[0].prompt) for c in self.client.complete.call_args_list]
         self.assertEqual(set(prompts[0]), {"goal", "public_inputs"})
-        self.assertEqual(prompts[1], {"goal": GOAL})
+        self.assertEqual(prompts[1], {"goal": GOAL, "proposed_inputs": [["Ab", "ab"]]})
         self.assertEqual(prompts[2]["unlabeled_inputs"], [["Ab", "ab"]])
         self.assertNotIn("private", str(prompts))
         differences = prompts[-1]["observed_differences"]
@@ -887,6 +887,27 @@ class EvolutionTests(unittest.TestCase):
         with self.assertRaises(DispatchError):
             coverage.explore(self.client, "model", self.root / "other", project)
 
+    def test_coverage_can_repair_a_wrong_envelope_but_not_a_protected_collision(self):
+        project = evolution.Project.read(self.seed())
+        for index, value in enumerate((["fresh"], ["private"])):
+            self.client.reset_mock()
+            self.client.complete.side_effect = [
+                receipt({"source": "def generate(seed): return 'one', {'data': ['wrong']}"}),
+                receipt(COMPATIBLE),
+                receipt({"source": f"def generate(seed): return 'one', {value!r}"}),
+            ]
+            path = self.root / str(index)
+            cases = coverage.explore(self.client, "model", path, project)
+            self.assertEqual(cases, (("one", value),) if not index else ())
+            self.assertEqual(self.client.complete.call_count, 3)
+            check, retry = [
+                json.loads(c.args[0].prompt) for c in self.client.complete.call_args_list[1:]
+            ]
+            self.assertEqual(check, {"goal": GOAL, "proposed_inputs": [{"data": ["wrong"]}]})
+            self.assertIn("array", retry["preparation_error"])
+            self.assertNotIn("private", str([check, retry]))
+            self.assertEqual((path / "inputs.json").exists(), not index)
+
     def test_local_repair_must_reproduce_the_rest_of_the_coverage_experiment(self):
         ctx = self.context()
         ctx.coverage = (("case", ["Red", "red"]),)
@@ -900,6 +921,7 @@ class EvolutionTests(unittest.TestCase):
         self.assertEqual(check, REFERENCE)
         final_call = json.loads(self.client.complete.call_args.args[0].prompt)
         self.assertEqual(final_call["unlabeled_inputs"], [["x", "x"], ["Red", "red"]])
+        self.assertNotIn("contract", final_call)
         self.assertNotIn("expected", final_call)
         self.assertNotIn(FOLDED, str(final_call))
 

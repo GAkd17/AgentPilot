@@ -432,7 +432,7 @@ class ConfirmationTests(unittest.TestCase):
                 ),
             }),
         ]
-        spec = confirmation._domain(self.client, "model", self.root, GOAL)
+        spec = author.interface_spec(self.client, "model", self.root, GOAL)
         self.assertEqual(json.loads(self.client.complete.call_args.args[0].prompt), {"goal": GOAL})
         good, bad = author.input_issues("image", spec, GOAL, [["one"], [1]], strict=True)
         self.assertIsNone(good)

@@ -216,6 +216,20 @@ Return one concise implementation. Remove abandoned drafts and dead code.
 No printing, markdown, tests, filesystem, network or external data. Return only 'source'."""
 
 
+REPAIR_DOMAIN = """The prior input checker was unusable. In input_check write
+only Python source starting with def violation(data): and no explanation.
+Re-read the original user request. In preconditions quote the explicit input
+restrictions checkable beyond the outer JSON type. In input_check write
+executable Python 3.12 standard-library code defining violation(data).
+On every invalid branch return a short, exact quote from the user request in
+its original language. Return None for legal or uncertain inputs, including
+errors the user wants handled. Check all nested values and intermediate
+constraints. Trace a tiny legal input and a nearby definitely illegal input.
+Ensure only the latter returns a quote. Do not solve the task, use I/O or
+match specific examples. If no such restriction exists, leave preconditions
+empty and define violation(data) to return None."""
+
+
 class InterfaceConflict(ValueError):
     """Rebuild the adapter without anchoring the next draft on an invalid example."""
 
@@ -307,6 +321,32 @@ def _grounded(spec, side, goal):
     )
 
 
+def _can_report(spec):
+    """A structural check only. The proposer determines the actual restrictions."""
+    constrained = bool(spec["preconditions"].strip())
+    code = source_text(spec["input_check"]).strip()
+    if not code:
+        return not constrained
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, RecursionError):
+        return False
+    definitions = [
+        fn for fn in tree.body if isinstance(fn, ast.FunctionDef) and fn.name == "violation"
+    ]
+    if not definitions or not constrained:
+        return bool(definitions)
+    return any(
+        isinstance(node, ast.Return)
+        and node.value is not None
+        and (
+            not isinstance(node.value, ast.Constant)
+            or (isinstance(node.value.value, str) and node.value.value.strip())
+        )
+        for node in ast.walk(definitions[-1])
+    )
+
+
 def interface_spec(client, model, folder, goal, *, proposed_inputs=()):
     """Check the original request without showing generated contracts or answers."""
     data = {"goal": goal}
@@ -330,6 +370,16 @@ def interface_spec(client, model, folder, goal, *, proposed_inputs=()):
                 raise InvalidResponse(f"Unverified {side} type after interface review", cost)
             for suffix in ("_type", "_quote"):
                 spec[side + suffix] = update[side + suffix]
+    if not _can_report(spec):
+        # Only the original goal is available to the new author. A broken
+        # predicate cannot be repaired by regenerating the project adapter.
+        repair, cost = ask(
+            client, model, folder / "input-repair.json", REPAIR_DOMAIN,
+            {"goal": goal}, ("preconditions", "input_check"),
+        )
+        spec.update(repair)
+        if not _can_report(spec):
+            raise InvalidResponse("The input check is still unusable after repair.", cost)
     return spec
 
 

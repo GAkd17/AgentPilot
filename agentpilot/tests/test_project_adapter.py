@@ -406,6 +406,22 @@ class ProjectTests(unittest.TestCase):
             author.interface_spec(client, "model", self.root, GOAL)
         self.assertEqual(client.complete.call_count, 2)
 
+    def test_malformed_input_check_is_repaired_without_example_or_answer_feedback(self):
+        for index, code in enumerate(("def violation(data): pass\ninvalid text", "x = 1")):
+            folder = self.root / str(index)
+            folder.mkdir()
+            client = Mock()
+            client.complete.side_effect = [
+                receipt({**COMPATIBLE, "input_check": code}),
+                receipt({"input_check": "def violation(data): return None", "preconditions": ""}),
+            ]
+            spec = author.interface_spec(
+                client, "model", folder, GOAL, proposed_inputs=[["sample"]]
+            )
+            self.assertEqual(json.loads(client.complete.call_args.args[0].prompt), {"goal": GOAL})
+            self.assertEqual(spec["input_type"], "array")
+            self.assertEqual(list(author.input_issues("image", spec, GOAL, [["sample"]])), [None])
+
     def test_interface_review_dispatch_error_never_redrafts(self):
         args = self.inputs()
         args.update(program=None, adapter=None)

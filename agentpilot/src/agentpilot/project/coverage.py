@@ -21,8 +21,11 @@ an apparent pattern.
 Write concise Python 3.12 standard-library code defining generate(seed).
 The host runs it on integers 0 through 31. Return ONE Python pair per call.
 Assign a short description of the assumption being tested to dimension.
-Reuse it for variants of one failure mechanism. The input is a complete native
-JSON value stored in data. End the function with this exact Python statement
+Reuse it for variants of one failure mechanism. Give different mechanisms
+different descriptions in the branches that create them. Store the argument
+the caller actually passes in data. Match the outer JSON type required by
+the user. Check the nesting against the public inputs. Never wrap a value
+in a new field named after it. End with this exact Python statement
     return dimension, data
 Never predict an answer. Return None to skip a seed or leave source empty if
 there is no meaningful gap.
@@ -42,16 +45,19 @@ lines of code. No global state, I/O, comments, markdown or tests."""
 
 
 def explore(client, model, folder, project):
-    """Draw once before research. Never use private overlap or scores to retry."""
+    """Check the generator before research. Never use private overlap or scores to retry."""
     folder.mkdir()
     image = project.snapshot["image"]
     suite = project.suite
     public = [json.loads(c.specification)["input"] for c in suite.development]
     known = {canonical_json(x) for x in public}
+    protected = protected_inputs(suite, project.snapshot["controls"])
+    spec = None
 
     def generate(code):
+        nonlocal spec
         if not code.strip():
-            return {}
+            return ()
         rows = answers(image, code, "generate", list(range(32)))
         cases = {}
         for row in rows:
@@ -68,10 +74,28 @@ def explore(client, model, folder, project):
             raise ValueError(
                 "Check generate(seed) on small seeds. Include all imports."
             )
-        return cases
+        if not cases or not cases.keys().isdisjoint(protected):
+            return ()
+        values = [x for _, x in cases.values()]
+        if spec is None:
+            # A concrete payload can reveal missing or extra nesting that a
+            # goal-only reading overlooked. Freeze this check across repairs.
+            spec = interface_spec(
+                client, model, folder, suite.goal, proposed_inputs=values[:4]
+            )
+        issues = list(input_issues(image, spec, suite.goal, values))
+        examples = tuple(
+            case for case, issue in zip(cases.values(), issues, strict=True) if not issue
+        )
+        if not examples:
+            raise ValueError(
+                "No generated input passed the domain check. " + issues[0]
+                + " Check the shape and constraints of every generated input."
+            )
+        return examples
 
     try:
-        _, cases = author(
+        _, examples = author(
             client,
             model,
             folder,
@@ -80,17 +104,8 @@ def explore(client, model, folder, project):
             {"goal": suite.goal, "public_inputs": public},
             generate,
         )
-        protected = protected_inputs(suite, project.snapshot["controls"])
-        if not cases or not cases.keys().isdisjoint(protected):
-            return ()
-        spec = interface_spec(client, model, folder, suite.goal)
-        issues = input_issues(image, spec, suite.goal, [x for _, x in cases.values()])
-        examples = tuple(
-            case
-            for case, issue in zip(cases.values(), issues, strict=True)
-            if not issue
-        )
-        save(folder / "inputs.json", examples)
+        if examples:
+            save(folder / "inputs.json", examples)
         return examples
     except DispatchError:
         raise

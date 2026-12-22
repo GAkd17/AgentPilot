@@ -144,11 +144,7 @@ class Calibration:
 
         # The generated interface summary may itself prescribe the faulty
         # algorithm. Keep independent checks grounded in the original request.
-        spec = (
-            {"goal": self.suite.goal}
-            if role in {"simulation", "confirmation", "audit"}
-            else self.public
-        )
+        spec = self.public if role == "witness" else {"goal": self.suite.goal}
         _, source = author(
             self.client,
             self.model,

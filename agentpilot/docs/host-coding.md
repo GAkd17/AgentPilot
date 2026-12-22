@@ -127,7 +127,9 @@ agentpilot project prepare \
   top-level JSON types and quotes the relevant passages. If a type lacks a
   verifiable quote, one more call reads the goal alone to resolve it. Unspecified
   types remain open. This call also produces a Python check of input
-  preconditions. The host runs it locally on development and comparison inputs
+  preconditions. A malformed check or declared restrictions with no way
+  to report them allow one new draft from the original goal alone.
+  The host runs the check locally on development and comparison inputs
   and checks the observed input and output types. A violation must cite the
   original goal. Once during public preparation the proposer can challenge
   a rejection by citing the requirement, correcting the predicate and giving
@@ -153,10 +155,11 @@ agentpilot project prepare \
   Unresolved disagreements stop the handoff. Comparison inputs are then generated
   separately and withheld from the initial program and worker. Check the contract
   and coverage yourself. Different calls to one model can share blind spots.
-* Generation from a goal can make up to 26 preparation calls. Adapter, control,
+* Generation from a goal can make up to 27 preparation calls. Adapter, control,
   comparison, fallback transformation, program and up to two independent reference generators each allow
   three attempts. All adapter drafts share the interface review and optional
-  type clarification. Allow one input check revision and two development
+  type clarification. Allow one structural repair, one public challenge to
+  the input check and two development
   review calls. Supplied files skip their generation steps. Supplying only
   a program adds one call to extract the interface hint. The runner has its
   own calls and receipts.
@@ -250,9 +253,11 @@ and validates the results before changing a suite or a program.
 For a generated evaluation in `both` or `evaluator` mode, the proposer first
 sees the goal and unlabeled public inputs alone. It can write a generator
 to vary relationships that happen to hold throughout the examples. The host
-tries 32 seeds once, deduplicates the inputs and withholds the entire draft
-on any private comparison or control collision. The remaining public examples
-pass through a goal-based input check. They stay outside new private pairs
+tries 32 seeds per draft and deduplicates the inputs. A collision with a
+private comparison or control ends exploration immediately. Otherwise an
+independent check sees the goal and up to four proposed inputs. If every
+input fails that check, the generator can be repaired within its existing
+attempt budget. The check stays fixed. Accepted examples stay outside new private pairs
 and the terminal sample, including when every implementation agrees.
 
 In each review a blind simulation can expose disagreements on these inputs
@@ -572,7 +577,8 @@ generator and its public inputs are recorded in `coverage/`. Allow for an option
 with up to two repairs when searching against a simulation,
 comparison retries, an input transformation with up to two repairs, a probe restatement when
 needed and a separate interface review with optional type clarification on
-new public probes. Terminal confirmation adds an interface
+new public probes. Both this review and the blind coverage experiment can
+repair an unusable input check once, before applying it. Terminal confirmation adds an interface
 check with optional clarification and one possible input predicate repair,
 two sampler drafts and one executable
 reference. Each primary draft allows up to three attempts before measurement.
