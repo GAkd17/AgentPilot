@@ -634,7 +634,7 @@ def _resolve_control_conflict(
         if refutes(
             client, model, folder / "control-property.json", image, goal,
             [(x, row["answer"]) for x, row in zip(inputs, revised, strict=True)],
-            disputed, controls=True,
+            disputed,
         ):
             return candidate, rows, check
         break

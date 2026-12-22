@@ -8,11 +8,17 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
 from agentpilot.project import author, checks, coverage, environment, evolution, sandbox
-from agentpilot.project.alternatives import Alternative, reassess, weak_gain
-from agentpilot.project.calibration import Calibration, Rejected, inputs
+from agentpilot.project.alternatives import (
+    Alternative,
+    reassess,
+    valid_rejection,
+    weak_gain,
+)
+from agentpilot.project.calibration import Calibration, Rejected, Revision, inputs
 from agentpilot.project.evidence import Census
 from agentpilot.project.models import DispatchError
 from agentpilot.project.prepare import digest, prepare
+from agentpilot.project.properties import refutes
 from agentpilot.project.proposals import (
     Proposal,
     investigate,
@@ -400,6 +406,23 @@ class EvolutionTests(unittest.TestCase):
         self.assertEqual(revision.shared_errors, 1)
         prompt = json.loads(self.client.complete.call_args.args[0].prompt)
         self.assertEqual(prompt, {"goal": GOAL, "unlabeled_inputs": [["ONE", "one"]]})
+
+    def test_disproof_needs_a_verbatim_clause_even_if_it_has_quote_marks(self):
+        for index, (quote, accepted) in enumerate((
+            ('"unique words"', True), ("“unique words”", True),
+            ("‘unique ... words’", False), ('"unique words\'', False), ('"  "', False),
+            ("unique ... words", False), ("different words", False),
+        )):
+            with self.subTest(quote=quote):
+                self.client.complete.return_value = receipt({
+                    "requirement": quote, "finding": "Use distinct strings.",
+                    "invariant": "def violation(p): return 'wrong' if len(set(p[0])) != p[1] else None",
+                })
+                result = refutes(
+                    self.client, "model", self.root / f"check-{index}.json", "image", GOAL,
+                    [(["ONE", "one"], 2)], {0: [1]},
+                )
+                self.assertEqual(result, accepted)
 
     def test_repair_cannot_turn_into_a_task_training_on_a_disputed_grade(self):
         ctx = self.context(WEAK)
@@ -1130,6 +1153,23 @@ class EvolutionTests(unittest.TestCase):
         ])
         self.assertNotIn("private", str(prompt))
 
+    def test_failed_prediction_still_locates_an_unlabeled_coverage_contrast(self):
+        ctx = self.context()
+        ctx.coverage = tuple(("example", [str(i)]) for i in range(5)) + (
+            ("other", ["Red", "red"]),
+        )
+        self.client.complete.side_effect = [
+            receipt({"source": FOLDED}), receipt({"source": REFERENCE}),
+        ]
+        self.assertEqual(ctx.confirm_repair(
+            REFERENCE, "unique words", [["X", "x"]], [{"answer": 2}]
+        ), (REFERENCE, REFERENCE))
+        question = json.loads(self.client.complete.call_args.args[0].prompt)
+        self.assertEqual(question, {
+            "goal": GOAL, "highlighted_clause": "unique words",
+            "unlabeled_inputs": [["X", "x"], ["Red", "red"]],
+        })
+
     def test_repair_disagreements_cannot_disclose_protected_examples_or_vote_counts(self):
         ctx = self.context()
         values = [["x", "x"], ["private"], ["one", "two", "three"]]
@@ -1339,6 +1379,69 @@ class EvolutionTests(unittest.TestCase):
             self.assertIsNone(selection.pending)
         selection.update(decision, ctx.suite, None, Alternative(WEAK, "different", True))
         self.assertIsNone(selection.pending)
+
+    def test_verified_repair_can_reopen_a_negative_edit_only_for_the_final_test(self):
+        config = self.seed(WEAK, MIXED)
+        binding = MIXED.replace("len({v.lower() for v in data})", "len(set(data))")
+        suite = self.context(GOOD, binding).suite
+        revision = Revision(binding, suite, 2, True, "confirmed_reference_error", 1)
+        edit = Alternative(GOOD, "penalized", False, ("case-001",), valid_rejection=True)
+        reviews = [
+            ({"status": "continue", "trust": "hold"}, None),
+            ({"status": "accepted", "trust": "hold", "disputed": ("case-000",),
+              "compared": "candidate_0", "compared_program": digest(GOOD)}, revision),
+        ]
+        with (
+            patch.object(evolution, "run_batch", return_value=self.batch()),
+            patch.object(evolution, "alternatives", return_value={"candidate_0": edit}),
+            patch.object(evolution, "_review", side_effect=reviews),
+            patch.object(evolution, "confirm", return_value={"outcome": "held"}) as confirm,
+        ):
+            out = evolution.evolve(
+                config=config, output=self.root / "repaired", mode="both", batches=2
+            )
+        confirm.assert_called_once()
+        self.assertEqual(out["nomination"], "proposer_comparison_after_correction")
+        self.assertEqual(out["nominated_action"], "penalized")
+        self.assertNotIn(digest(GOOD), out["versions"][0]["scores"])
+        self.assertNotIn(digest(GOOD), out["batches"][-1]["scores"])
+        self.assertEqual(out["candidate"], digest(GOOD))
+        self.assertEqual(Path(out["program"]).read_text(), WEAK)
+
+    def test_corrected_nomination_needs_a_verified_public_reversal_and_private_gain(self):
+        ctx = self.context(WEAK, MIXED)
+        binding = MIXED.replace("len({v.lower() for v in data})", "len(set(data))")
+        suite = self.context(GOOD, binding).suite
+        revision = Revision(binding, suite, 2, True, "confirmed_reference_error", 1)
+        decision = {"trust": "use", "compared_program": digest(GOOD)}
+        edit = Alternative(GOOD, "rejected", False, valid_rejection=True)
+        selection = evolution.Selection()
+        for change, rev, candidate in (
+            ({"disputed": ("case-001",)}, revision, edit),
+            ({"compared_program": digest(PROGRAM)}, revision, edit),
+            ({}, revision, Alternative(GOOD, "invalid", False)),
+            ({}, revision, Alternative(GOOD, "passed", False, ("case-000",), True)),
+            ({}, Revision(binding, suite, 0, False, "confirmed_program_gap"), edit),
+            ({}, revision, None),
+        ):
+            selection.update(decision | change, ctx.suite, rev, candidate)
+            self.assertIsNone(selection.pending)
+        selection.update(decision, ctx.suite, revision, edit)
+        self.assertEqual(selection.pending_scores("image", suite, WEAK, {}), {
+            "development": 2, "comparison": 2,
+        })
+        for data in ('["ONE", "one"]', '["private-b", "private-B"]', '[]'):
+            # Lose the corrected gain, the private gain or an unrelated success.
+            code = f"def solve(data): return 1 if data == {data} else len(set(data))"
+            selection.update(
+                decision | {"compared_program": digest(code)}, ctx.suite, revision,
+                Alternative(code, "flawed", False, valid_rejection=True),
+            )
+            self.assertIsNone(selection.pending_scores("image", suite, WEAK, {}))
+        selection.update(decision, ctx.suite, revision, edit)
+        selection.update({"trust": "hold"}, suite, None)
+        self.assertIsNone(selection.pending)
+        self.assertEqual(selection.corrected, ())
 
     def test_last_batch_can_use_only_the_one_unused_terminal_test(self):
         config = self.seed(PROGRAM)
@@ -2028,6 +2131,7 @@ class EvolutionTests(unittest.TestCase):
             "primary_delta_lower": -0.1,
         }
         self.assertTrue(weak_gain(evidence))
+        self.assertTrue(valid_rejection({**evidence, "primary_delta_mean": -0.75}))
         for k, v in (
             ("constraints_pass", False),
             ("primary_delta_mean", 0),
@@ -2036,6 +2140,7 @@ class EvolutionTests(unittest.TestCase):
             ("admission_fate", "implementation_rejected"),
         ):
             self.assertFalse(weak_gain({**evidence, k: v}))
+            self.assertEqual(valid_rejection({**evidence, k: v}), k == "primary_delta_mean")
 
     def test_candidate_handle_cannot_read_a_file_or_reveal_hidden_inputs(self):
         cfg = self.seed()

@@ -26,6 +26,7 @@ class Alternative:
     action_id: str
     retestable: bool
     development_passes: tuple[str, ...] = ()
+    valid_rejection: bool = False
 
 
 def alternatives(project, batch, incumbent):
@@ -54,17 +55,25 @@ def alternatives(project, batch, incumbent):
             action["id"],
             weak_gain(data["outcome"]),
             tuple(key for key, case in data["development"].items() if case["passed"]),
+            valid_rejection=valid_rejection(data["outcome"]),
         )
     return choices
 
 
-def weak_gain(outcome):
-    """Exclude implementation failures, constraint violations and actual regressions."""
+def valid_rejection(outcome):
+    """The edit was measured successfully, even if its labels were later corrected."""
     return (
         outcome["admission_fate"] == "rejected"
         and outcome.get("attribution") == "attributable"
         and outcome.get("validity") == "valid"
         and outcome.get("constraints_pass") is True
+    )
+
+
+def weak_gain(outcome):
+    """Only a positive, inconclusive result can be retested on an extension."""
+    return (
+        valid_rejection(outcome)
         and (outcome.get("primary_delta_mean") or 0) > 0
         and (outcome.get("primary_delta_lower") or 0) < 0
     )

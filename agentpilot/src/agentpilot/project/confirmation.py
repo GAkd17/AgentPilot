@@ -108,10 +108,6 @@ they stop contributing, and what should survive in the returned value. Start
 from a deliberately simple example where two plausible readings would differ.
 Trace both readings against the full request, including exceptions, before
 choosing an algorithm. Do not infer extra constraints from the examples.
-For bounded choices use exhaustive search where practical. Score complete
-outcomes directly. An intermediate preference may reverse as more decisions
-are made. Do not discard a partial solution unless you can prove it cannot
-change the final answer, including how ties are resolved.
 Return the complete function in source. Use concise, runnable Python."""
 
 def _stable(image, source, mode, values):

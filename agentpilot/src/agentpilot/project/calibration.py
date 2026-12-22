@@ -419,6 +419,17 @@ class Calibration:
             )
             rows = answers(self.image, source, "reference", values)
             predictions.append(rows)
+            if role == "confirmation":
+                # Even a failed prediction can locate a different public edge case.
+                # Send only the inputs. Keep every output in the agreement check.
+                n = len(examples)
+                contrasts = [
+                    x for x, left, right in zip(
+                        additional, predictions[0][n:], rows[n:], strict=True
+                    )
+                    if canonical_json(left) != canonical_json(right)
+                ]
+                context = examples + (contrasts or additional)[:4]
             if canonical_json(rows[:len(examples)]) != canonical_json(expected):
                 continue
             if any("error" in row for row in rows):
@@ -426,14 +437,6 @@ class Calibration:
             for earlier, prior in observed:
                 if canonical_json(rows) == canonical_json(prior):
                     return earlier, source
-            if observed:
-                # Highlight only unlabeled public contrasts. The new implementation
-                # must independently reproduce the proposed answers AND the sweep.
-                _, prior = observed[0]
-                context = examples + [
-                    x for x, left, right in zip(values, prior, rows, strict=True)
-                    if canonical_json(left) != canonical_json(right)
-                ][:4]
             observed.append((source, rows))
         self.unresolved = anonymous_contrast(
             values, predictions, protected_inputs(self.suite, self.controls)

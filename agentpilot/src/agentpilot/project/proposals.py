@@ -107,6 +107,9 @@ current grader, which may be wrong. Never take the proposed patch as truth.
 Use compare to name the most informative candidate. This requests execution
 of that exact candidate on your trials and follow-ups. It also nominates the
 edit for retesting after a verified extension, even if you return no trials.
+If an apparent loss follows the exact rule you suspect the grader violates,
+compare that edit. Try to refute its reading on a fresh example. A verified
+correction can reopen that comparison even if the old grader penalized it.
 If the original program still leads at the end, a comparison can nominate
 a trusted tie or an inconclusive gain for the single independent test.
 Choose an edit whose improvement should survive fresh inputs. Look for a
@@ -193,11 +196,10 @@ including any exceptions to the general rule, before returning it. Where exact
 comparisons matter, keep intermediate quantities exact until the requested
 conversion. Resolve precedence from the full request, including what happens
 when several rules apply at once.
-For an ordering or preference, first translate each clause into its own
-comparison in code. Test the comparison mentally on two outcomes where
-only that clause decides. Does the language's default comparison of the
-returned values implement the stated rule? If not, keep the decision
-criteria separate from the output representation.
+For a preference, score complete outcomes using all stated criteria. Can two
+different histories become tied later, making a discarded detail decisive?
+Use direct enumeration for small inputs. Keep the decision criteria separate
+from the output representation.
 Return general Python 3.12 standard-library code defining reference(data). Never
 recognize specific inputs. Do not include tests, prints, I/O or external access."""
 
@@ -435,21 +437,23 @@ to interactions of rules, including when one disables another.
 Return complete Python 3.12 standard-library source defining reference(data) and any
 helpers. Compute the answer generally. No examples, hard-coded answers, prints or files."""
 
-CONFIRM = """Write a Python 3.12 standard-library reference implementation from the
-user's original request. Derive the invariants that every valid result must satisfy.
-Before coding, check what the next operation can observe after each step. Keep
-enough information to distinguish different histories when their totals agree.
-Use a direct representation of the sequence of outstanding effects. Consume or
-update the actual affected entries, including when a change exactly exhausts one.
-Extract all explicit requirements in the original language.
-Check that broad rules preserve every explicit exception and qualifier. Trace the supplied
-unlabeled inputs through the whole algorithm including output formatting.
-A highlighted clause is verbatim user text. Confirm that the final output respects it. The solution
-must work for unseen inputs. Never recognize examples. Return executable source defining
-a top-level function reference(data). Before returning, test each exception
-mentally with its smallest legal input. If two inputs differ during processing
-but the user says that distinction disappears at the end, check the final
-representation. No prints or external access."""
+CONFIRM = """Translate the original request into a literal executable specification.
+Use Python 3.12 standard-library code defining a top-level reference(data).
+Treat the unlabeled inputs as examples of the interface. Work through each
+clause in the original language, including exceptions to general rules.
+
+Represent the actual entries and their history directly. For each step
+distinguish what permits the step, what changes, and what the caller sees.
+Keep the exact result of a step separate from any conversion needed to
+perform another step. Check what happens if there is no next step.
+
+When several choices are possible, enumerate legal completions on small
+inputs and rank the finished results. Preserve partial alternatives unless
+every possible continuation leaves one at least as good under every tie
+breaker. Check this by trying a continuation that erases an earlier advantage.
+
+Trace the highlighted clause to the final output on the unlabeled inputs.
+Solve unseen cases generally. Never recognize examples. No prints or I/O."""
 
 ADJUDICATE = """In source write Python code, never a filename, path or description.
 Begin with def reference(data): and put imports inside the function.
@@ -457,8 +461,13 @@ Resolve a specification dispute by writing a fresh executable oracle.
 Use the original-language goal as the source of truth. First derive the observable
 postcondition of the highlighted clause in your own words in a short code comment.
 Work backwards from what a caller should receive. Deliberately use a different
-representation for intermediate states and final results. A condition that
-governs processing need not be present in the result. Check that the final conversion
+representation for intermediate states and final results. Separate restrictions
+on taking another step from the value observed when stopping here.
+For a search, implement a simple exhaustive oracle over complete legal
+histories where practical. Apply all preferences at the end. A shortcut
+that merges alternatives based on a partial result can lose the winner.
+For a sequence, replay each operation with all relevant state intact.
+Check that the final conversion
 to the returned JSON value enforces the postcondition for each unlabeled input and
 for other inputs of the same kind. Do not infer constraints from the examples.
 Return full Python 3.12 standard-library code defining reference(data). Never branch
@@ -504,7 +513,10 @@ data. Derive the result directly from the original user goal, then compare every
 field of A and B. A generated interface description can omit a rule. Pay attention
 to the exact output, including required transformations, ordering and exceptions.
 In basis identify each case by ID and give its concrete result with a short
-checkable fact. A general rule alone is insufficient. Then in each case field
+checkable fact. For each difference, verify the exact preconditions with
+the numbers or values in that case. Check every deciding criterion in order.
+Match your result back to the two literal values in that same case. The
+letter can change between cases with the same reasoning. Then in each case field
 return only A or B if that result uniquely satisfies the requirement.
 Return neither if both are wrong, either could be valid, the input is invalid or
 the decision requires an unstated convention. Check that each letter corresponds

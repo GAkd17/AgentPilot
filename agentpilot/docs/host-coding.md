@@ -413,7 +413,10 @@ semantic constraints, especially those that depend on the surrounding context.
 Corrections require a demonstrated discrepancy and agreement from two fresh
 implementations across the proposed corrections and the surviving coverage
 experiment. If they disagree on public examples, one more blind implementation
-can adjudicate. A failed confirmation can return one small public input and
+can adjudicate. It sees the proposed inputs and up to four unlabeled coverage
+examples, prioritizing differences even when a proposed answer failed.
+Agreement still has to hold across the full experiment.
+A failed confirmation can return one small public input and
 distinct anonymous answers as `unresolved` for the next experiment. Runtime
 errors and vote counts stay out of that evidence. Each implementation sees
 the original goal, an optional verbatim clause and
@@ -426,8 +429,10 @@ repeat the disputed assumption. The proposer tries to disprove both outputs
 and gives a checkable calculation for each case, including incidental changes
 to older cases. Ambiguity rejects the revision. If a hand calculation instead
 selects an older answer, one further request sees only the goal and the
-unlabeled disputed inputs. It may cite the goal and write a necessary
-property. To resolve the conflict the property must refute every disputed old
+unlabeled disputed inputs. The same independent checker used for control
+disputes can reconstruct the complete result or prove a necessary property.
+Its citation must match a contiguous passage of the goal. To resolve the
+conflict the property must refute every disputed old
 answer, flag no revised public answer and repeat in reverse order. Otherwise
 the correction is rejected. The two independent executions and private
 verification remain mandatory.
@@ -514,7 +519,17 @@ selection and policy credit unchanged.
 If that leaves no challenger, a proposer comparison can nominate an
 inconclusive positive edit for the unused terminal test. The original edit
 must qualify for reassessment. A suite change or a dispute clears this
-nomination. The final batch has no subsequent review. If there is still
+nomination.
+
+A review that verifies a grader correction can make a new nomination with
+its own `compare` request. The old score could be negative. The edit must
+have a valid, attributable, constraint-passing rejection and must have
+failed a public case whose answer the review corrected. The new ranking
+must be trusted with no disputes left. The edit must now beat the initial
+program on at least one such case and pass the same screening and blind
+test below. The report records `proposer_comparison_after_correction`.
+
+The final batch has no subsequent review. If there is still
 no nomination and the ranking is trusted, the host considers the first
 edit in proposal order that passed more development cases than the initial
 program. Only an inconclusive positive edit qualifies. No second edit is

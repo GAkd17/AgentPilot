@@ -144,6 +144,7 @@ class Selection:
     disputed: tuple[str, ...] = ()
     pending: Alternative | None = None
     last_batch: bool = False
+    corrected: tuple[str, ...] = ()
 
     def update(self, decision, prior, revision, compared=None):
         # Invalid decisions cannot lift a hold. A verified replacement resolves
@@ -154,23 +155,38 @@ class Selection:
             return
         self.trust = decision.get("trust", "hold")
         self.disputed = decision.get("disputed", ())
+        changed = ()
         if revision and revision.evaluator_changed:
-            unchanged = {
-                a.task_id
-                for a, b in zip(prior.development, revision.suite.development)
-                if a == b
-            }
-            self.disputed = tuple(k for k in self.disputed if k in unchanged)
+            changed = tuple(
+                a.task_id for a, b in zip(prior.development, revision.suite.development)
+                if a.task_id == b.task_id and a != b
+            )
+            self.disputed = tuple(k for k in self.disputed if k not in changed)
             if not self.disputed:
                 self.trust = "use"
-        # An inconclusive edit cannot cross a change of labels or a dispute.
-        if revision or self.trust != "use" or self.disputed:
-            self.pending = None
-        elif compared is not None:
-            self.pending = (
-                compared if decision.get("compared_program") == digest(compared.source)
-                else None
+        # Drop old nominations on a revision. The proposer can make a new
+        # one in the same review that proves a public grade was wrong.
+        trusted = self.trust == "use" and not self.disputed
+        if trusted and not revision and compared is None:
+            return
+        self.pending = None
+        self.corrected = ()
+        if (
+            not trusted or compared is None
+            or decision.get("compared_program") != digest(compared.source)
+        ):
+            return
+        if not revision:
+            self.pending = compared
+        elif (
+            changed and compared.valid_rejection
+            and revision.evidence == "confirmed_reference_error"
+        ):
+            self.corrected = tuple(
+                key for key in changed if key not in compared.development_passes
             )
+            if self.corrected:
+                self.pending = compared
 
     def pending_scores(self, image, suite, initial, scores):
         """Screen one public nomination without admitting it or awarding credit."""
@@ -180,7 +196,7 @@ class Selection:
             or self.trust != "use"
             or self.disputed
             or not candidate
-            or not candidate.retestable
+            or not (candidate.retestable or (candidate.valid_rejection and self.corrected))
             or digest(candidate.source) in scores
         ):
             return None
@@ -198,9 +214,10 @@ class Selection:
                 for k, row in after.items()
             ):
                 return None
-            if split == "comparison" and not any(
-                row["passed"] and not before[k]["passed"] for k, row in after.items()
-            ):
+            gains = {k for k, row in after.items() if row["passed"] and not before[k]["passed"]}
+            if split == "development" and self.corrected and gains.isdisjoint(self.corrected):
+                return None
+            if split == "comparison" and not gains:
                 return None
             result[split] = sum(row["passed"] for row in after.values())
         return result
@@ -554,10 +571,12 @@ def evolve(
                     challenger = digest(edit.source)
                     finalists = {**archive, challenger: edit.source}
                     final_scores[challenger] = measured
-                    report["nomination"] = (
-                        "final_batch_inconclusive_gain" if selection.last_batch
-                        else "proposer_comparison_on_inconclusive_gain"
-                    )
+                    if selection.corrected:
+                        report["nomination"] = "proposer_comparison_after_correction"
+                    elif selection.last_batch:
+                        report["nomination"] = "final_batch_inconclusive_gain"
+                    else:
+                        report["nomination"] = "proposer_comparison_on_inconclusive_gain"
                     report["nominated_action"] = edit.action_id
         if not selection.fixed:
             report["candidate"] = challenger

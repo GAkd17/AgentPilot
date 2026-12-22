@@ -7,21 +7,7 @@ from agentpilot.domain.common import canonical_json
 from .checks import answers
 from .models import ask
 
-CHECK_CORRECTION = """Derive a necessary property of the requested outputs from
-the original goal alone. Manual calculations on the unlabeled public examples
-may be unreliable. You do not know the answers or which result was challenged.
-Identify the first observable decision where a plausible reading could go wrong.
-
-In requirement copy an exact passage of the goal. Explain the property and its
-preconditions in finding. In invariant write Python 3.12 standard-library code
-defining violation(pair). Given one [input, output], return a short explanation
-only when that output contradicts the requirement. Return None for valid or
-inconclusive results. Verify a necessary consequence directly, using the input
-and the claimed result. Replay the relevant local decisions when needed.
-The property must generalize to unseen inputs. Never match examples, rely on
-call order or use I/O. Abstain with empty fields if interpretation is uncertain."""
-
-CHECK_CONTROL = """Build a small executable checker for claimed outputs, independent of other
+CHECK_RESULT = """Build a small executable checker for claimed outputs, independent of other
 implementations. The unlabeled inputs are untrusted examples. Use the user's
 original goal as the only behavioral specification. Several different values
 may satisfy every type, shape, range and conservation check. Your checker
@@ -35,8 +21,14 @@ Use a literal step-by-step calculation where possible. Distinguish restrictions
 on intermediate operations from restrictions on the returned answer.
 Check the terminal value against every qualifying clause in the original
 request. Verify the calculation on a tiny case where two readings differ.
+Two claims can agree on the primary result and differ only in a later
+component. Check every observable component. If the goal asks for a best
+result, a feasible alternative beating the claim under the complete ordering
+is a disproof. For small inputs enumerate complete legal alternatives. Check
+feasibility and all tie breakers before comparing the returned values.
 
-Copy an exact passage of the original goal in requirement. Explain how to
+Copy one short contiguous substring of the goal verbatim in requirement,
+without adding quotation marks, ellipses or translations. Explain how to
 disprove a wrong value in finding. In invariant provide Python 3.12 stdlib
 code defining violation(pair). Unpack [data, claimed] from pair. For small
 legal inputs reconstruct the expected value independently before comparing
@@ -81,15 +73,16 @@ def _check_pairs(image, source, pairs, mode):
     return violations
 
 
-def refutes(client, model, path, image, goal, revised, disputed, *, controls=False):
+def refutes(client, model, path, image, goal, revised, disputed):
     """Every contested value must fail the property, and every revision must pass."""
-    instruction = CHECK_CONTROL if controls else CHECK_CORRECTION
     proof, _ = ask(
-        client, model, path, instruction,
+        client, model, path, CHECK_RESULT,
         {"goal": goal, "unlabeled_inputs": [revised[i][0] for i in disputed]},
         ("requirement", "finding", "invariant"),
     )
     clause = proof["requirement"].strip()
+    if clause not in goal and len(clause) > 2 and clause[0] + clause[-1] in ('""', "''", "“”"):
+        clause = clause[1:-1].strip()
     if not (
         clause and clause in goal and proof["finding"].strip() and proof["invariant"].strip()
     ):
