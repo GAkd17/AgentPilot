@@ -63,6 +63,8 @@ ignore local `.env` files; it cannot be enabled from `.env` itself.
 | `OPENSPACE_KEENABLE_SEARCH_URL` | Optional trusted endpoint that receives the search query and any configured Keenable key | — |
 | `TINYFISH_API_KEY` | Key for searches that explicitly select TinyFish. The key alone does not enable it. | — |
 | `OPENSPACE_TINYFISH_SEARCH_URL` | Optional trusted endpoint that receives the search query and the TinyFish key | — |
+| `FIRECRAWL_API_KEY` | Optional API key for searches that explicitly select Firecrawl. The key alone does not enable it. | - |
+| `OPENSPACE_FIRECRAWL_SEARCH_URL` | Trusted Firecrawl endpoint that receives the query and API key | `https://api.firecrawl.dev/v2/search` |
 | `OPENSPACE_WEB_FETCH_MODEL` | Optional model override for applying prompts to fetched pages | — |
 | `OPENSPACE_ENABLE_RECORDING` | Record execution traces | `true` |
 | `OPENSPACE_MAX_OUTPUT_TOKENS_RECOVERY_LIMIT` | Number of no-tool max-output recovery nudges before stopping a turn | `3` |
@@ -282,6 +284,19 @@ sent to TinyFish when they fit its 1,000-character limit and are also applied
 locally to the returned links. A longer domain list is applied locally only,
 so it can return fewer results. Results default to US/English. TinyFish may
 log search queries and use them to improve its service.
+
+#### Optional Firecrawl search
+
+Set `FIRECRAWL_API_KEY` and select Firecrawl with `web.search.provider_order` set to
+`["firecrawl"]` or `OPENSPACE_WEB_SEARCH_PROVIDER=firecrawl`. Add `duckduckgo`
+after `firecrawl` (for example `firecrawl,duckduckgo`) to fall back on errors.
+Setting `FIRECRAWL_API_KEY` alone does not change the default search route.
+Requests call the
+[Firecrawl `/v2/search` endpoint](https://docs.firecrawl.dev/api-reference/endpoint/search)
+with `includeDomains` / `excludeDomains` forwarded when domain filters are
+provided, and local domain filtering applied to the returned links. Override
+the endpoint URL with `OPENSPACE_FIRECRAWL_SEARCH_URL` for self-hosted
+deployments.
 
 ### Security config (`config_security.json`)
 
