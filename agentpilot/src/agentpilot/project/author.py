@@ -1015,7 +1015,7 @@ def comparison_request(examples):
     }
 
 
-def transform_cases(client, model, folder, image, context, examples, *, validate=None):
+def transform_cases(client, model, folder, image, context, examples, *, validate=None, spec=None):
     """Derive native inputs from public examples in the existing variant sandbox."""
     def transform(source):
         public = list(examples.values())
@@ -1030,6 +1030,16 @@ def transform_cases(client, model, folder, image, context, examples, *, validate
                     "change it meaningfully while preserving the decision under test, "
                     "and return only the new native input. Omit the host's wrapper."
                 )
+            # Some variants preserve the host's input field. Only remove it
+            # when the cited interface rules out an object as a native input.
+            value = row["answer"]
+            if (
+                spec and isinstance(value, dict) and set(value) == {"input"}
+                and type_issue(spec, context["goal"], "input", value)
+                and not type_issue(spec, context["goal"], "input", value["input"])
+                and not type_issue(spec, context["goal"], "input", case["input"])
+            ):
+                row["answer"] = value["input"]
         if validate:
             validate([r["answer"] for r in rows])
         return rows
@@ -1115,7 +1125,7 @@ def pair_cases(image, goal, base, contract, dev, folder, model, client, *, spec=
 
         variants = transform_cases(
             client, model, folder, image, {"goal": goal, "contract": contract},
-            comparison_request(pending)["development"], validate=validate,
+            comparison_request(pending)["development"], validate=validate, spec=spec,
         )
         accepted.update((k, row["answer"]) for k, row in zip(pending, variants, strict=True))
     rows = [[dim, x, accepted[f"case_{i}"]] for i, (dim, x) in enumerate(dev)]

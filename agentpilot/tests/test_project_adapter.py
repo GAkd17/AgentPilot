@@ -970,6 +970,46 @@ class ProjectTests(unittest.TestCase):
             self.assertNotIn("hidden", str(payload))
             self.assertNotIn("reference", str(payload))
 
+    def test_variant_input_field_is_decoded_before_duplicate_and_domain_checks(self):
+        client = Mock()
+        client.complete.side_effect = [
+            *[receipt({"case_0": "broken"}) for _ in range(3)],
+            receipt({"source": "def variant(case): return {'input': case['input']}"}),
+            receipt({"source": "def variant(case): return {'input': []}"}),
+            receipt({"source": "def variant(case): return {'input': case['input'] * 2}"}),
+        ]
+        spec = dict(
+            COMPATIBLE, input_check="def violation(x): return None if x else 'nonempty'",
+        )
+        source = author.pair_cases(
+            "image", GOAL + " (nonempty)", BASE, CONTRACT, [["repeat", ["x", "x"]]],
+            self.root, "model", client, spec=spec,
+        )
+        _, pairs, _ = run_fixture("image", source + "\nCONTRACT='words'", "design")
+        self.assertEqual(pairs, [["repeat", ["x", "x"], ["x"] * 4]])
+        self.assertEqual(client.complete.call_count, 6)
+
+    def test_variant_does_not_guess_when_an_input_field_is_part_of_the_value(self):
+        example = {"case_0": {"dimension": "words", "input": ["x"]}}
+        wrapped = {"input": ["y"]}
+        for spec, value in (
+            (None, wrapped),
+            (dict(COMPATIBLE, input_type="any"), wrapped),
+            (dict(COMPATIBLE, input_type="object"), wrapped),
+            (dict(COMPATIBLE, input_quote="uncited"), wrapped),
+            (COMPATIBLE, {"input": wrapped}),
+            (COMPATIBLE, {"input": ["y"], "label": 1}),
+        ):
+            with self.subTest(spec=spec, value=value), tempfile.TemporaryDirectory() as folder:
+                self.client.complete.return_value = receipt({
+                    "source": f"def variant(case): return {value!r}",
+                })
+                rows = author.transform_cases(
+                    self.client, "model", Path(folder), "image", {"goal": GOAL}, example,
+                    spec=spec,
+                )
+                self.assertEqual(rows[0]["answer"], value)
+
     def test_input_check_cannot_invent_constraints(self):
         spec = {
             **COMPATIBLE,

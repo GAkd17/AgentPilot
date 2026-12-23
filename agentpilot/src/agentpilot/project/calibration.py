@@ -263,7 +263,7 @@ class Calibration:
             except (ValueError, TypeError, SyntaxError) as exc:
                 save(self.folder / "coverage-error.json", {"type": type(exc).__name__})
 
-    def pair(self, fresh):
+    def pair(self, fresh, *, spec=None):
         if not fresh:
             return []
         # Keep the description and the value in distinct fields. An unlabeled
@@ -307,7 +307,7 @@ class Calibration:
                 break
         if pending:
             variants = transform_cases(
-                self.client, self.model, self.folder, self.image, self.public, pending
+                self.client, self.model, self.folder, self.image, self.public, pending, spec=spec
             )
             for key, row in zip(pending, variants, strict=True):
                 if canonical_json(row["answer"]) in seen:
@@ -602,6 +602,7 @@ class Calibration:
         if repair:
             # A real correction must not smuggle in unrelated task changes.
             fresh = [p for p in fresh if canonical_json(p["input"]) in disputed]
+        spec = None
         if fresh:
             spec, invalid = self.screen_public(fresh)
             fresh = [p for p in fresh if canonical_json(p["input"]) not in invalid]
@@ -631,7 +632,7 @@ class Calibration:
                 fresh = misses
             else:
                 mutant, fresh = self.challenge(prior=self.suite, fresh=fresh)
-        pairs = known + self.pair(fresh)
+        pairs = known + self.pair(fresh, spec=spec)
         binding = build_binding(reference, self.contract, self.controls, pairs)
         contract, updated, controls = design(self.image, self.suite.goal, binding)
         if (

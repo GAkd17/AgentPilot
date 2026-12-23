@@ -2940,6 +2940,17 @@ class EvolutionTests(unittest.TestCase):
         self.assertNotIn("new", json.dumps(request))
         self.assertEqual(set(request), {"goal", "contract", "development"})
 
+    def test_pair_checks_distinctness_on_the_native_value_under_a_cited_interface(self):
+        ctx = self.context()
+        self.client.complete.side_effect = [
+            receipt({"case_0": "description"}),
+            receipt({"case_0": "description"}),
+            receipt({"source": "def variant(case): return {'input': case['input']}"}),
+        ]
+        with self.assertRaisesRegex(Rejected, "distinct"):
+            ctx.pair([probe(["z"], 1)], spec=COMPATIBLE)
+        self.assertEqual(self.client.complete.call_count, 3)
+
     def test_transform_can_repair_a_public_wrapper_echo_without_private_feedback(self):
         ctx = self.context()
         self.client.complete.side_effect = [
