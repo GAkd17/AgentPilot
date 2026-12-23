@@ -58,11 +58,15 @@ Three components help your agent self-improve:
 **Weekly Highlights**
 
 - **[New Benchmarks]** In RSI Arena, [simulate portfolio trades](./arena/docs/trading.md) with optional [market news](./arena/docs/trading-news.md) or [replay historical Polymarket forecasts](./arena/docs/polymarket-news.md).
-- **[Showcase]** Step through your own Python or C++ solution in the [LeetCode Hot 100 visual debugger](https://hkuds.github.io/AgentPilot/showcase/leetcode/) built with AgentPilot.
 - **[Open-Ended RSI]** Give AgentPilot a goal. It [creates tasks and evaluation criteria](./agentpilot/docs/environment-adapters.md#calibrating-an-open-ended-evaluation) and refines both when a flawed answer passes.
+- **[Showcase]** Step through your own Python or C++ solution in the [LeetCode Hot 100 visual debugger](https://hkuds.github.io/AgentPilot/showcase/leetcode/) built with AgentPilot.
+
+<p align="center">
+  <a href="https://hkuds.github.io/AgentPilot/media/leetcode-hot-100-4k.mp4"><img src="https://raw.githubusercontent.com/HKUDS/AgentPilot/gh-pages/media/leetcode-hot-100-1080p.webp" width="100%" alt="Play the LeetCode Hot 100 visual debugger demo"></a>
+</p>
 
 <details>
-<summary><strong>All 8 updates</strong> · Dec 13 to 22, 2026</summary>
+<summary><strong>[2026.12.13]</strong> to <strong>[2026.12.22]</strong></summary>
 
 - **[2026.12.22] [Benchmark]** Add `--news` to `rsi-arena-trading prepare` to search [30 days of news](./arena/docs/trading-news.md) up to each market close, including early closes.
 - **[2026.12.21] [Benchmark]** The [trading simulator](./arena/docs/trading.md) takes portfolio weights at the close and executes trades at the next open with fees and slippage.
@@ -71,11 +75,7 @@ Three components help your agent self-improve:
 - **[2026.12.16] [Feature]** Run `rsi-arena-usage` to see [token counts by role](./arena/README.md#-inspect-or-resume). In [Arena setup](./agentpilot/integrations/arena/README.md#optional-setup-shortcuts), use `--solver-model` to change just the solver or `--tb2-split 4 4` for a small Terminal-Bench 2.1 run.
 - **[2026.12.15] [Feature]** [Wish-Driven Evolution](./agentpilot/docs/environment-adapters.md#calibrating-an-open-ended-evaluation) lets tasks and evaluation criteria evolve together. Start with a goal like “Help me prepare for my first book club discussion.” If a plot summary passes every check but leaves you with nothing to say, AgentPilot can add a task that checks whether the guide suggests a question about a specific scene. [Try the example](./agentpilot/docs/environment-adapters.md#try-the-text-example).
 - **[2026.12.14] [Feature]** Run smaller RSI Arena experiments by choosing task IDs, sampling with a fixed seed, or defining your own sampling rules.
-- **[2026.12.13] [Showcase]** [Debug a LeetCode Hot 100 solution](https://hkuds.github.io/AgentPilot/showcase/leetcode/) with breakpoints and live views of variables, pointers, and data structures. [Watch in 4K](https://hkuds.github.io/AgentPilot/media/leetcode-hot-100-4k.mp4)
-
-<p align="center">
-  <a href="https://hkuds.github.io/AgentPilot/media/leetcode-hot-100-4k.mp4" title="Watch the 4K demo"><img src="https://raw.githubusercontent.com/HKUDS/AgentPilot/gh-pages/media/leetcode-hot-100-1080p.webp" width="100%" alt="Four debugging sessions zoom out to show all 100 LeetCode problems. Watch the 4K demo."></a>
-</p>
+- **[2026.12.13] [Showcase]** [Debug a LeetCode Hot 100 solution](https://hkuds.github.io/AgentPilot/showcase/leetcode/) with breakpoints and live views of variables, pointers, and data structures.
 
 </details>
 
