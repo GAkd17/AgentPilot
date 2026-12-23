@@ -339,7 +339,7 @@ def reference_source(source):
 
 def author(
     client, model, folder, role, instruction, data, validate, *,
-    as_reference=False, retry_data=None,
+    as_reference=False, retry_data=None, restart_prompt=None,
 ):
     """Repair preparation errors only. A measured wrong answer is a valid baseline."""
     original = data if retry_data is None else retry_data
@@ -408,6 +408,9 @@ def author(
                 continue
             elif attempt == 0:
                 data["previous_source"] = source
+            elif restart_prompt is not None:
+                # The previous diagnostic itself can carry a faulty interpretation.
+                data["preparation_error"] = restart_prompt
             else:
                 data["instruction"] = "Redesign from scratch. Earlier drafts repeated this error."
 

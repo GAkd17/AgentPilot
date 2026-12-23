@@ -135,6 +135,14 @@ calculation. Use only the standard library. Solve unseen inputs.
 No examples, I/O, markdown or tests.
 {NATIVE_VALUES}"""
 
+RESTART_ORACLE = (
+    "The executable failed a control or interface check. Start over from the "
+    "original request and the unlabeled inputs. For each required result, "
+    "identify all the facts it depends on. Choose a calculation order in "
+    "which those facts are available before you use them. Check each "
+    "assumption against the user's words. Verify the return format separately."
+)
+
 
 def _stable(image, source, mode, values):
     # Keep the per-container time and output limits independent of the number
@@ -342,6 +350,7 @@ def confirm(client, model, folder, project, original, candidate, exposed):
     def draft(name, instruction, validate):
         data = prompt
         retry = None
+        restart = None
         if name == "oracle":
             data = {
                 "goal": suite.goal,
@@ -349,6 +358,8 @@ def confirm(client, model, folder, project, original, candidate, exposed):
                 "input_type": spec["input_type"],
                 "output_type": output_hint(spec),
             }
+            if snap.get("evaluation_origin") == "generated":
+                restart = RESTART_ORACLE
         elif snap.get("evaluation_origin") == "generated":
             retry = {
                 **formats,
@@ -360,7 +371,7 @@ def confirm(client, model, folder, project, original, candidate, exposed):
             }
         return author(
             client, model, folder, name, instruction, data, validate,
-            as_reference=name == "oracle", retry_data=retry,
+            as_reference=name == "oracle", retry_data=retry, restart_prompt=restart,
         )
 
     # Whether two outputs differ is symmetric. Neither outcomes nor

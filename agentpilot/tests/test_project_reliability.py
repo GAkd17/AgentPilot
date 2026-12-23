@@ -501,9 +501,37 @@ class ConfirmationTests(unittest.TestCase):
         self.assertEqual(result["contrasts"], {"ordinary": ["declined"]})
         repair = json.loads(self.client.complete.call_args.args[0].prompt)
         self.assertIn("interface check", repair["preparation_error"])
+        self.assertIn(CONTRACT, repair["preparation_error"])
+        self.assertEqual(repair["previous_source"], broken)
         self.assertNotIn("pilot", str(repair))
         self.assertNotIn("private", str(repair))
         self.assertEqual(result["fresh"], 2 * confirmation.DRAWS)
+
+    def test_last_oracle_attempt_discards_the_generated_description_after_a_failed_repair(self):
+        self.project.snapshot.update(evaluation_origin="generated", contract="stale interpretation")
+        broken = "def reference(data): return len(data)"
+        self.client.complete.side_effect = [
+            receipt(COMPATIBLE),
+            receipt({"source": "def generate(seed): return ['u'+str(seed)] * 2"}),
+            receipt({"source": "def generate(seed): return ['v'+str(seed)] * 3"}),
+            receipt({"source": broken}),
+            receipt({"source": broken}),
+            receipt({"source": REFERENCE}),
+        ]
+        result = confirmation.confirm(
+            self.client, "model", self.root / "repair", self.project, PROGRAM, GOOD, set()
+        )
+        self.assertEqual(result["outcome"], "confirmed")
+        self.assertEqual(self.client.complete.call_count, 6)
+        first, repair, restart = (
+            json.loads(call.args[0].prompt) for call in self.client.complete.call_args_list[3:]
+        )
+        self.assertEqual(set(first), {"goal", "unlabeled_inputs", "input_type", "output_type"})
+        self.assertIn("stale interpretation", repair["preparation_error"])
+        self.assertEqual(repair["previous_source"], broken)
+        self.assertEqual(restart, {**first, "preparation_error": confirmation.RESTART_ORACLE})
+        self.assertNotIn("stale interpretation", str(restart))
+        self.assertNotIn("private", str(restart))
 
     def test_conflicting_pilot_types_get_one_goal_only_review_before_sampling(self):
         goal = GOAL + ". Return a number or null if the first word starts with u."

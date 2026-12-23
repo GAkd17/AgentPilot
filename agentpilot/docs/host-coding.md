@@ -679,7 +679,10 @@ ordinary ranking throughout.
    types and unlabeled development inputs. Ask which facts determine the answer
    and which shortcut could discard them. Check controls and verify that the
    reference can run and return the right type on excluded pilots. A repair
-   attempt can use the public interface description for formatting.
+   attempt can use the public interface description for formatting. If
+   that repair also fails validation, the last attempt for a generated
+   evaluator starts over without the description or the failed source.
+   It uses the original goal, types and unlabeled inputs.
 
    Before scoring, check whether this reference and the active grader
    disagree on distinct, previously unseen pilot inputs. On a conflict the
