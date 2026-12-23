@@ -99,6 +99,19 @@ from a description of the domain. In input_quote and output_quote copy the exact
 contiguous user words in their original language establishing that type. Leave
 the corresponding quote empty for "any". No paraphrases."""
 
+COMPACT_INTERFACE = BOUNDARY + """
+
+Give a compact input checker. In preconditions quote each distinct input
+constraint once, without explanation. In input_check start with
+def violation(data):
+Use concise Python 3.12 stdlib code on one decoded input. Check all
+constraints, including relationships between fields and conditions on
+intermediate states. For each definite violation return a short exact quote
+of the relevant user requirement. Return None when no violation is proven.
+Inputs the user wants handled as errors are legal. Never match examples,
+impose additional constraints, use I/O or solve the task. Use loops for
+repeated elements. No comments, tests, markdown or discussion."""
+
 OUTPUT_OPTIONS = """Independently read the entire original request. What
 top-level JSON values can the caller actually receive? Check every return
 path, including later exceptions and special outcomes. Distinguish a
@@ -448,7 +461,7 @@ def interface_spec(client, model, folder, goal, *, proposed_inputs=()):
         # from the goal alone, before sampling. Dispatch errors must propagate.
         spec, _ = ask(
             client, model, folder / "interface-retry.json",
-            BOUNDARY + "\n\n" + REPAIR_DOMAIN, {"goal": goal}, review_fields,
+            COMPACT_INTERFACE, {"goal": goal}, review_fields,
         )
     # A concrete type with a missing citation is an incomplete review. Resolve
     # just those sides once, without showing the model the disputed examples.
