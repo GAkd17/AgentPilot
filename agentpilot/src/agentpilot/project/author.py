@@ -462,7 +462,24 @@ def _can_report(spec):
     )
 
 
-def interface_spec(client, model, folder, goal, *, proposed_inputs=()):
+def _usable_check(spec, image, goal, proposed_inputs):
+    if not _can_report(spec):
+        return False
+    # Only probe inputs already shown in the public review. A rejection
+    # is a working verdict. Repair only if the checker cannot run on any of them.
+    if image is None or not proposed_inputs:
+        return True
+    values = [x for x in proposed_inputs if not type_issue(spec, goal, "input", x)]
+    if not values:
+        return True
+    try:
+        rows = answers(image, source_text(spec["input_check"].strip()), "violation", values)
+    except ExecutionFailure:
+        return False
+    return any("answer" in row for row in rows)
+
+
+def interface_spec(client, model, folder, goal, *, proposed_inputs=(), image=None):
     """Check the original request without showing generated contracts or answers."""
     data = {"goal": goal}
     if proposed_inputs:
@@ -493,7 +510,7 @@ def interface_spec(client, model, folder, goal, *, proposed_inputs=()):
                 raise InvalidResponse(f"Unverified {side} type after interface review", cost)
             for suffix in ("_type", "_quote"):
                 spec[side + suffix] = update[side + suffix]
-    if not _can_report(spec):
+    if not _usable_check(spec, image, goal, proposed_inputs):
         # Only the original goal is available to the new author. A broken
         # predicate cannot be repaired by regenerating the project adapter.
         domain_fields = ("preconditions", "input_check")
@@ -524,7 +541,7 @@ def interface_spec(client, model, folder, goal, *, proposed_inputs=()):
             except RecursionError:
                 raise InvalidResponse("The input check is too deeply nested.", cost) from None
         spec.update(repair)
-        if not _can_report(spec):
+        if not _usable_check(spec, image, goal, proposed_inputs):
             raise InvalidResponse("The input check is still unusable after repair.", cost)
     return spec
 

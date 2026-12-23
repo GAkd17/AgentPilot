@@ -75,7 +75,7 @@ def explore(client, model, folder, project):
             # A concrete payload can reveal missing or extra nesting that a
             # goal-only reading overlooked. Freeze this check across repairs.
             spec = interface_spec(
-                client, model, folder, suite.goal, proposed_inputs=values[:4]
+                client, model, folder, suite.goal, proposed_inputs=values[:4], image=image
             )
         issues = list(input_issues(image, spec, suite.goal, values, require_clear=True))
         examples = tuple(

@@ -719,6 +719,40 @@ class ProjectTests(unittest.TestCase):
             self.assertEqual(spec["input_type"], "array")
             self.assertEqual(list(author.input_issues("image", spec, GOAL, [["sample"]])), [None])
 
+    def test_public_checker_repair_never_retries_a_verdict_or_uses_wrong_types(self):
+        code = "def violation(data): return 'a list' if data[0] else None"
+        for i, values in enumerate(([["x"]], [[], ["x"]], [0])):
+            folder = self.root / str(i)
+            folder.mkdir()
+            client = Mock()
+            client.complete.side_effect = [receipt({**COMPATIBLE, "input_check": code})]
+            spec = author.interface_spec(
+                client, "model", folder, GOAL, proposed_inputs=values, image="image"
+            )
+            self.assertEqual(spec["input_check"], code)
+            self.assertEqual(client.complete.call_count, 1)
+
+    def test_sandbox_outage_does_not_trigger_a_checker_rewrite(self):
+        self.client.complete.return_value = receipt(COMPATIBLE)
+        with (
+            patch.object(author, "answers", side_effect=ValueError("sandbox unavailable")),
+            self.assertRaisesRegex(ValueError, "sandbox unavailable"),
+        ):
+            author.interface_spec(
+                self.client, "model", self.root, GOAL, proposed_inputs=[[]], image="image"
+            )
+        self.assertEqual(self.client.complete.call_count, 1)
+
+    def test_public_checker_still_crashing_after_repair_fails_closed(self):
+        broken = {"input_check": "def violation(x): return 1 / 0", "preconditions": ""}
+        self.client.complete.side_effect = [receipt({**COMPATIBLE, **broken}), receipt(broken)]
+        with self.assertRaisesRegex(InvalidResponse, "still unusable"):
+            author.interface_spec(
+                self.client, "model", self.root, GOAL, proposed_inputs=[["a"]], image="image"
+            )
+        self.assertEqual(self.client.complete.call_count, 2)
+        self.assertEqual(json.loads(self.client.complete.call_args.args[0].prompt), {"goal": GOAL})
+
     def test_unreadable_domain_repair_uses_the_syntax_attempt_without_examples(self):
         truncated = receipt({}, raw_finish_reason="length")
         blank = receipt({"preconditions": "", "input_check": "   "})

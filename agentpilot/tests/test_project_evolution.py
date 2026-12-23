@@ -1268,6 +1268,24 @@ class EvolutionTests(unittest.TestCase):
         with self.assertRaises(DispatchError):
             coverage.explore(self.client, "model", self.root / "other", project)
 
+    def test_coverage_repairs_a_crashing_checker_without_redrawing_the_inputs(self):
+        project = evolution.Project.read(self.seed())
+        self.client.complete.side_effect = [
+            receipt({"source": "def generate(seed): return 'size', ['new'] * (1 + seed % 2)"}),
+            receipt({
+                **COMPATIBLE,
+                "input_check": "import json\ndef violation(data): return json.loads(data)",
+            }),
+            receipt({"preconditions": "", "input_check": COMPATIBLE["input_check"]}),
+        ]
+        folder = self.root / "draws"
+        examples = coverage.explore(self.client, "model", folder, project)
+        self.assertEqual(examples, (("size", ["new"]), ("size", ["new", "new"])))
+        self.assertEqual(self.client.complete.call_count, 3)
+        self.assertEqual(json.loads(self.client.complete.call_args.args[0].prompt), {"goal": GOAL})
+        self.assertTrue((folder / "input-repair.json").exists())
+        self.assertFalse((folder / "coverage-1.json").exists())
+
     def test_coverage_can_repair_a_wrong_envelope_but_not_a_protected_collision(self):
         project = evolution.Project.read(self.seed())
         for index, value in enumerate((["fresh"], ["private"])):
@@ -2098,6 +2116,23 @@ class EvolutionTests(unittest.TestCase):
         self.assertEqual(result.disputed, ("case-000",))
         restate = json.loads(self.client.complete.call_args.args[0].prompt)
         self.assertEqual(restate["choices"], {"trial_1": prediction})
+
+    def test_public_screen_repairs_a_failed_module_without_label_feedback(self):
+        ctx = self.context()
+        broken = {**COMPATIBLE, "input_check": "import missing\ndef violation(x): return None"}
+        self.client.complete.side_effect = [
+            receipt(broken), receipt({"preconditions": "", "input_check": COMPATIBLE["input_check"]}),
+        ]
+        with patch.object(
+            author, "answers",
+            side_effect=[ExecutionFailure("failed import"), [{"answer": None}], [{"answer": None}]],
+        ):
+            _, invalid = ctx.screen_public([probe(["fresh"], 1)])
+        self.assertEqual(invalid, set())
+        prompts = [json.loads(c.args[0].prompt) for c in self.client.complete.call_args_list]
+        self.assertEqual(prompts, [
+            {"goal": GOAL, "proposed_inputs": [["fresh"]]}, {"goal": GOAL},
+        ])
 
     def test_uncited_objections_leave_optional_inputs_unverified(self):
         spec = {

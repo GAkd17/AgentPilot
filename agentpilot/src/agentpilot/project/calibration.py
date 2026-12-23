@@ -487,7 +487,8 @@ class Calibration:
         """Discard invalid public drafts before generating any private comparison."""
         values = [p["input"] for p in fresh]
         spec = interface_spec(
-            self.client, self.model, self.folder, self.suite.goal, proposed_inputs=values
+            self.client, self.model, self.folder, self.suite.goal,
+            proposed_inputs=values, image=self.image,
         )
         issues = interface_issues(
             self.image, spec, self.suite.goal, values,
