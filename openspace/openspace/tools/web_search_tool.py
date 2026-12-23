@@ -38,6 +38,8 @@ MAX_SEARCH_USES = 8
 MAX_RESULT_SIZE_CHARS = 100_000
 SEARCH_TIMEOUT_SECONDS = 30
 DEFAULT_MAX_RESULTS = 8
+CONTEXT_DEV_SEARCH_URL = "https://api.context.dev/v1/search"
+CONTEXT_DEV_MAX_RESPONSE_BYTES = 256 * 1024
 
 
 def get_web_search_prompt(now: datetime | None = None) -> str:
@@ -320,6 +322,14 @@ def domain_allowed(
     hostname = urlparse(url).hostname
     if not hostname:
         return False
+    return _domain_allowed_for_host(hostname, allowed_domains, blocked_domains)
+
+
+def _domain_allowed_for_host(
+    hostname: str,
+    allowed_domains: Sequence[str] | None,
+    blocked_domains: Sequence[str] | None,
+) -> bool:
     if allowed_domains:
         return any(_host_matches_domain(hostname, domain) for domain in allowed_domains)
     if blocked_domains:
@@ -550,6 +560,113 @@ def _keenable_snippet(item: Mapping[str, Any]) -> str | None:
     if len(snippet) > KEENABLE_SNIPPET_MAX_CHARS:
         snippet = snippet[:KEENABLE_SNIPPET_MAX_CHARS - 1] + "…"
     return snippet or None
+
+
+class ContextDevSearchProvider(WebSearchProvider):
+    name = "contextdev"
+
+    def __init__(self, *, max_results: int = DEFAULT_MAX_RESULTS) -> None:
+        self.api_key = os.getenv("CONTEXT_DEV_API_KEY", "").strip()
+        self.max_results = max(1, min(max_results, 20))
+
+    async def search(
+        self,
+        *,
+        query: str,
+        allowed_domains: Sequence[str] | None = None,
+        blocked_domains: Sequence[str] | None = None,
+        context: Any = None,
+        abort_event: asyncio.Event | None = None,
+    ) -> ProviderSearchResponse:
+        if abort_event is not None and abort_event.is_set():
+            raise asyncio.CancelledError("WebSearch aborted")
+        query = query.strip()
+        if not 1 <= len(query) <= 500:
+            raise WebSearchProviderError("Context.dev search query must be 1–500 characters after trimming")
+        if not self.api_key:
+            raise WebSearchProviderError("CONTEXT_DEV_API_KEY is not set")
+        if not self.api_key.isascii() or not self.api_key.isprintable() or " " in self.api_key:
+            raise WebSearchProviderError("Invalid CONTEXT_DEV_API_KEY")
+
+        if abort_event is None:
+            data = await self._request(query)
+        else:
+            request = asyncio.create_task(self._request(query))
+            abort = asyncio.create_task(abort_event.wait())
+            try:
+                done, _ = await asyncio.wait({request, abort}, return_when=asyncio.FIRST_COMPLETED)
+                if abort in done:
+                    raise asyncio.CancelledError("WebSearch aborted")
+                data = await request
+            finally:
+                request.cancel()
+                abort.cancel()
+                await asyncio.gather(request, abort, return_exceptions=True)
+
+        if not isinstance(data, Mapping) or not isinstance(data.get("results"), list):
+            raise WebSearchProviderError("Invalid Context.dev search response")
+
+        allowed = tuple(domain.strip().removesuffix(".") for domain in allowed_domains or ())
+        blocked = tuple(domain.strip().removesuffix(".") for domain in blocked_domains or ())
+        hits: list[SearchHit] = []
+        for item in data["results"]:
+            if not isinstance(item, Mapping) or not isinstance(item.get("url"), str):
+                continue
+            url = item["url"].strip()
+            try:
+                parsed = urlparse(url)
+            except ValueError:
+                continue
+            hostname = parsed.hostname
+            if (
+                any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in url)
+                or parsed.scheme not in {"http", "https"}
+                or not hostname
+                or hostname.endswith("..")
+                or parsed.username is not None
+                or not _domain_allowed_for_host(hostname.removesuffix("."), allowed, blocked)
+            ):
+                continue
+            title = item.get("title")
+            description = item.get("description")
+            hits.append(SearchHit(
+                title=(title.strip() or url) if isinstance(title, str) else url,
+                url=url,
+                snippet=(description.strip()[:1000] or None) if isinstance(description, str) else None,
+            ))
+            if len(hits) == self.max_results:
+                break
+        return ProviderSearchResponse(
+            results=(SearchResult(tool_use_id="web_search_contextdev", content=tuple(hits)),),
+            provider=self.name,
+        )
+
+    async def _request(self, query: str) -> Any:
+        try:
+            async with aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(total=SEARCH_TIMEOUT_SECONDS),
+            ) as session, session.post(
+                CONTEXT_DEV_SEARCH_URL,
+                json={"query": query, "index": {"id": "web"}, "limit": self.max_results},
+                headers={"Authorization": f"Bearer {self.api_key}"},
+                allow_redirects=False,
+            ) as response:
+                if response.status == 402:
+                    raise WebSearchProviderError("Context.dev search has insufficient credits")
+                if response.status == 429:
+                    raise WebSearchProviderError("Context.dev search is rate limited")
+                if not 200 <= response.status < 300:
+                    raise WebSearchProviderError(f"Context.dev search returned HTTP {response.status}")
+                body = bytearray()
+                async for chunk in response.content.iter_chunked(16 * 1024):
+                    if len(body) + len(chunk) > CONTEXT_DEV_MAX_RESPONSE_BYTES:
+                        raise WebSearchProviderError("Context.dev search response is too large")
+                    body.extend(chunk)
+                return json.loads(body)
+        except (aiohttp.ClientError, TimeoutError):
+            raise WebSearchProviderError("Context.dev search request failed") from None
+        except (UnicodeError, json.JSONDecodeError):
+            raise WebSearchProviderError("Invalid Context.dev search response") from None
 
 
 class BraveSearchProvider(WebSearchProvider):
@@ -842,6 +959,8 @@ def _provider_from_name(name: str, *, max_results: int = DEFAULT_MAX_RESULTS) ->
         return BraveSearchProvider(max_results=max_results)
     if normalized == "keenable":
         return KeenableSearchProvider(max_results=max_results)
+    if normalized == ContextDevSearchProvider.name:
+        return ContextDevSearchProvider(max_results=max_results)
     if normalized in {"serpapi", "serp"}:
         return SerpAPISearchProvider(max_results=max_results)
     if normalized in {"duckduckgo", "ddg"}:
@@ -877,10 +996,16 @@ async def run_web_search(
     abort_event: asyncio.Event | None = None,
 ) -> WebSearchOutput:
     start = time.time()
-    provider_list = list(
-        providers
-        or [_provider_from_name(name, max_results=max_results) for name in get_default_provider_names()]
-    )
+    provider_list = list(providers or ())
+    if not provider_list:
+        # An empty explicit order may use legacy fallbacks but cannot opt in to Context.dev.
+        provider_list = [
+            _provider_from_name(name, max_results=max_results)
+            for name in get_default_provider_names()
+            if providers is None or name.strip().lower() != ContextDevSearchProvider.name
+        ]
+    if not provider_list:
+        raise WebSearchProviderError("No web search providers configured")
     errors: list[str] = []
     for provider in provider_list:
         if abort_event is not None and abort_event.is_set():
@@ -1021,6 +1146,7 @@ __all__ = [
     "TavilySearchProvider",
     "BraveSearchProvider",
     "KeenableSearchProvider",
+    "ContextDevSearchProvider",
     "SerpAPISearchProvider",
     "DuckDuckGoHTMLSearchProvider",
     "WEB_SEARCH_TOOL_NAME",
