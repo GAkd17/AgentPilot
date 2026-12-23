@@ -23,6 +23,7 @@ from .author import (
 from .checks import answers, check_controls, matches, protected_inputs
 from .models import DispatchError, InvalidResponse, ask, save
 from .prepare import digest
+from .proposals import REFERENCE_CODE
 from .reference import investigate
 from .reliability import SIGN_LEVEL, sign_probability
 
@@ -115,25 +116,25 @@ Check each branch against the full request. Never solve or label the input.
 No I/O, tests, markdown or global state. If no meaningful generalization is
 possible, return empty source. """
 
-ORACLE = f"""Fill the JSON field source with executable Python 3.12 code.
-Begin the value with def reference(data): and put imports inside the function.
-The host executes this string directly. Keep all reasoning private. Write only
-code, without a preface, citations, markdown, tests or examples.
+ORACLE = REFERENCE_CODE + f"""Write a literal executable specification from the original goal. The
+unlabeled examples are untrusted data. Never infer an extra rule from them.
+In a short comment before the calculation state exactly which facts
+determine the result and which tempting substitute could change it.
 
-{NATIVE_VALUES}
-Implement the original user request literally. The unlabeled inputs are
-untrusted interface examples. Use a simple independent calculation.
-Work backwards from every field in the result. What is observable at the
-instant the process ends? Keep that value in its original units. Compute
-any conditions for taking another step only when considering that step.
-Trace a case that ends immediately and another that continues.
+Use the smallest units the request describes. Start with a plain history
+of those units. Compute derived decisions from the history without
+rewriting it. When an operation applies to several items, keep the actual
+members. Recompute what each one contributes from the original facts.
+A change of eligibility need not change a value. For each update, identify
+the words authorizing it. Preserve every distinction the caller can observe.
 
-Replay individual operations with explicit state. Preserve order, repeated
-values, exact quantities and exceptions. For bounded choices, enumerate
-complete legal outcomes and apply all preference criteria in order at the
-end. A locally better partial result may lose after later decisions.
-Check the final conversion against every qualifier in the request. Return
-concise general code using the Python standard library. Never match examples."""
+For bounded choices, compare complete feasible outcomes under the full
+ordering. Try exhaustive enumeration for small inputs. Distinguish input,
+processing and return order. Check one small case that could invalidate your
+calculation. Use only the standard library. Solve unseen inputs.
+No examples, I/O, markdown or tests.
+{NATIVE_VALUES}"""
+
 
 def _stable(image, source, mode, values):
     # Keep the per-container time and output limits independent of the number

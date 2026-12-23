@@ -515,8 +515,10 @@ program digests, plan, evidence, lower bound, fresh gain and decision.
 ### Exploration, feedback and delivery
 
 **Exploration.** Open modes keep a working candidate in `candidate.py`. A
-proposer can place a global `hold` on the ranking or name disputed development
-IDs. Unknown IDs keep a global hold. With a localized dispute a change must
+proposer assesses the credibility of the scored targets. A program that
+fails a correct test still has a useful signal for improvement. The proposer
+can place a global `hold` on the ranking or name disputed development IDs.
+Unknown IDs keep a global hold. With a localized dispute a change must
 also lead after removing the complete disputed pairs. This sensitivity check
 leaves the actual suite unchanged. Admitted alternatives remain available for
 later ranking. A verified repair resolves a localized dispute only where it
@@ -661,7 +663,8 @@ ordinary ranking throughout.
    Exclude repeats from pilots, either split, controls, recorded public
    experiments or another workload. A broken input checker blocks publication.
 4. Derive a separate executable reference from the original goal, top-level
-   types and unlabeled development inputs. Check controls and verify that the
+   types and unlabeled development inputs. Ask which facts determine the answer
+   and which shortcut could discard them. Check controls and verify that the
    reference can run and return the right type on excluded pilots. A repair
    attempt can use the public interface description for formatting.
 
@@ -700,8 +703,10 @@ ordinary ranking throughout.
    choose from cases where the property exposed the contradiction. It
    receives neither observed answer. A selected pilot or a suspected shared mistake
    requires a prediction in a separate context containing only the original
-   goal and the input. Otherwise the proposer includes its prediction with
-   the new example.
+   goal and the input. This request asks for a brief `calculation` before the
+   complete JSON answer in `verified_output`. A missing calculation leaves
+   the dispute unresolved. The text itself earns no credit. For a new example
+   in an ordinary disagreement the proposer includes its own prediction.
    The host checks the quote, runs the input checker and tests
    both implementations twice in isolation. A stable, unique match for the
    prediction can justify a switch.
@@ -771,7 +776,8 @@ decisions, new code, checks and controls. Allow for one initial coverage
 generator with up to two repairs, an input check with optional type clarification
 and a blind simulation per review when coverage inputs are available. The
 generator and its public inputs are recorded in `coverage/`. Each independent
-interface review can redraft an unreadable response once. A rebuilt input
+interface review can redraft an unreadable response once with a shorter
+request containing only the goal. A rebuilt input
 checker with invalid syntax can receive one parser diagnostic. A reproduced
 correction request can add one reconsideration. Changed public answers require
 one blind executable calculation. Allow for an optional candidate

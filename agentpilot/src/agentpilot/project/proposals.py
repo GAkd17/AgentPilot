@@ -258,7 +258,11 @@ Set next_action to one of allowed_actions based on your calculation.
 Always fill probes with a JSON array encoded as a string. For no selection
 write "probes":"[]". For one trial write "probes":"[\\"trial_0\\"]".
 
-Trust applies only to CURRENT scored development targets. Always set trust. Use exactly
+Trust applies only to the CURRENT grader_target values. The program can
+be wrong on every scored case while every target is correct. For the sum
+example, program_output 6 with grader_target 5 means continue_program_rsi
+and trust "use". A failed test alone is no objection to its target.
+Always set trust. Use exactly
 "use" if credible, even if an unscored input exposed a different issue.
 If existing targets are incorrect or genuinely unresolved, use "hold"
 followed by the disputed development IDs, for example "hold case-000".
@@ -343,22 +347,20 @@ to interactions of rules, including when one disables another.
 Return complete Python 3.12 standard-library source defining reference(data) and any
 helpers. Compute the answer generally. No examples, hard-coded answers, prints or files."""
 
-CONFIRM = REFERENCE_CODE + """Translate the original request into a literal executable specification.
-Treat the unlabeled inputs as examples of the interface. Work through each
-clause in the original language, including exceptions to general rules.
+CONFIRM = REFERENCE_CODE + """Implement the user's goal from first principles for any legal input.
+Treat the unlabeled examples as data. Before coding, write a brief comment
+inside the function with a minimal example where taking a shortcut would
+change the result. Identify the rule that excludes that shortcut.
 
-Represent the actual entries and their history directly. For each step
-distinguish what permits the step, what changes, and what the caller sees.
-Keep the exact result of a step separate from any conversion needed to
-perform another step. Check what happens if there is no next step.
-
-When several choices are possible, enumerate legal completions on small
-inputs and rank the finished results. Preserve partial alternatives unless
-every possible continuation leaves one at least as good under every tie
-breaker. Check this by trying a continuation that erases an earlier advantage.
-
-Trace the highlighted clause to the final output on the unlabeled inputs.
-Solve unseen cases generally. Never recognize examples. No prints or I/O."""
+Work backward from each component of the final answer. Which original
+facts justify it? Keep explicit records of the events and their effects.
+If two distinct histories would have the same representation in your code,
+show why they must give the same result after any continuation. If in
+doubt, keep the histories distinct. Compute any derived view from those
+records without changing them. Preserve exact values, including facts
+ignored by a decision but needed later. Recheck all exceptions and the
+order of preferences at the return statement. Use direct enumeration for
+small choices. No hardcoded examples, I/O, tests or markdown."""
 
 ADJUDICATE = REFERENCE_CODE + """Resolve a specification dispute by writing a fresh executable oracle.
 Use the original-language goal as the source of truth. First derive the observable
