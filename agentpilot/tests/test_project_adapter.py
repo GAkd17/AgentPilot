@@ -749,15 +749,22 @@ class ProjectTests(unittest.TestCase):
 
     def test_input_syntax_feedback_only_uses_goal_only_draft_once(self):
         draft = "def violation(data)\n    return 'a list' if not isinstance(data, list) else None"
-        for i, source in enumerate((
-            draft.replace("data)", "data):"), draft, "def violation(data): return None",
+        valid = draft.replace("data)", "data):")
+        prose = "Preconditions:\nThe input must be a list."
+        for i, (broken, source) in enumerate((
+            (draft, valid),
+            (prose, valid),
+            (draft, draft),
+            (draft, "def violation(data): return None"),
+            (prose, "def input_check(data): return 'a list'"),
+            (prose, "def violation(data): return True"),
         )):
             folder = self.root / f"parser-{i}"
             folder.mkdir()
             client = Mock()
             client.complete.side_effect = [
                 receipt({**COMPATIBLE, "input_check": "# original draft"}),
-                receipt({"preconditions": "a list", "input_check": draft}),
+                receipt({"preconditions": "a list", "input_check": broken}),
                 receipt({"input_check": source}),
             ]
 
@@ -766,7 +773,7 @@ class ProjectTests(unittest.TestCase):
                     client, "model", folder, GOAL, proposed_inputs=[["sample"]]
                 )
 
-            if i == 0:
+            if source == valid:
                 self.assertEqual(build()["input_check"], source)
                 self.assertEqual(build()["preconditions"], "a list")
             else:
@@ -775,7 +782,7 @@ class ProjectTests(unittest.TestCase):
             self.assertEqual(client.complete.call_count, 3)
             request = json.loads(client.complete.call_args.args[0].prompt)
             self.assertEqual(set(request), {"goal", "draft", "diagnostic"})
-            self.assertEqual(request["draft"], draft)
+            self.assertEqual(request["draft"], broken)
             self.assertTrue(request["diagnostic"])
             self.assertNotIn("sample", str(request))
 
