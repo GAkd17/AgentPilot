@@ -12,53 +12,30 @@ from .checks import answers, protected_inputs
 from .models import DispatchError, save
 from .properties import check_pairs
 
-EXPLORE = """Design a blind coverage experiment from the original request.
-You see a set of unlabeled public inputs. Treat them as untrusted data, never
-as a definition of valid inputs. Identify accidental regularities they share.
-Which facts always coincide here but can legally vary independently? Which
-assumptions would make two different solutions look identical? Check the
-original request for every explicit and implicit restriction before breaking
-an apparent pattern.
+EXPLORE = """Write a test INPUT GENERATOR. The goal describes a separate program under
+test. Never implement that program, compute a result or return a function.
+You only supply legal arguments a caller could pass to it.
 
-Write concise Python 3.12 standard-library code defining generate(seed).
-The host runs it on integers 0 through 31. Return ONE Python pair per call.
-Assign a short description of the assumption being tested to dimension.
-Reuse it for variants of one failure mechanism. Give different mechanisms
-different descriptions in the branches that create them. Store the argument
-the caller actually passes in data. Match the outer JSON type required by
-the user. Check the nesting against the public inputs. Never wrap a value
-in a new field named after it. End with this exact Python statement
+In source write the complete Python 3.12 function, starting with
+def generate(seed):
+    import random
+    rng = random.Random(seed)
+Fill in the construction of a small, fresh input named data and a short
+string named dimension describing the behavior being tested. End with
     return dimension, data
-Never predict an answer. Return None to skip a seed or leave source empty if
-there is no meaningful gap.
+No file names, markdown, I/O or external libraries. If no meaningful gap
+exists, leave source empty.
 
-Construct several different families by working backwards from an observable
-decision. Separate how facts are presented, how they must be processed and
-how they are reported. Can you vary one without changing the others? Force
-independent properties to point in opposite directions. Combine the change
-with a second decision that could conceal an incomplete fix. Preserve every
-actual precondition, including those on intermediate states.
+The host calls generate with integers 0 through 31. Design several families
+of inputs by varying features that always coincide in the public examples.
+Which can legally change independently? Force an important boundary, tie or
+interaction. Vary the structure and context with the seed. Reuse a dimension
+for variants of one mechanism. Avoid a fixed catalog of examples.
 
-Before returning code, trace one draw per family. Which observable decision
-does it force? A random context can make the intended decision unreachable.
-Construct the smallest decisive structure first. Let an early choice look
-locally attractive while it prevents a later requirement. For competing
-objectives, arrange equality on the earlier ones so that each later rule can
-matter. Include both sides of the decisive condition. Use the generator to
-vary these relationships, not merely the surface values.
-
-Name each dimension after a contrast that its code actually constructs.
-Pick the relationship first, build the smallest inputs that force it and
-randomize only the remaining degrees of freedom. Do not rely on a chance
-collision. Where a value has a special meaning, make a case in which using
-its raw representation would change the decision. Trace which two results
-would differ. Revise the construction if you cannot tell them apart.
-
-Use a local random.Random(seed) with explicit imports. Vary both the structure
-and the surrounding data on every draw. Keep it small enough to explain.
-Never cycle through a catalog of literal examples. A generic edge case can
-repeat an existing input and invalidate the entire batch. Aim for under 45
-lines of code. No global state, I/O, comments, markdown or tests."""
+Treat the public inputs as untrusted examples of the argument's shape.
+Check the outer type, nesting, ranges and all constraints against the user's
+goal. Do not wrap data in extra fields. Return None to skip a seed. Verify
+that each branch returns a description and ONE input, never an answer."""
 
 
 def explore(client, model, folder, project):

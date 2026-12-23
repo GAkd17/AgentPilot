@@ -55,8 +55,8 @@ def plan(action, *cases, trust="use"):
     return receipt(
         {
             "trust": trust,
-            "action": action,
-            "reason": "Inspect the observed gap.",
+            "next_action": action,
+            "diagnosis": "Inspect the observed gap.",
             "requirement": "unique words",
             "probes": json.dumps(cases),
         }
@@ -860,10 +860,10 @@ class EvolutionTests(unittest.TestCase):
             receipt(
                 {
                     "trust": "hold",
-                    "action": "repair_evaluator",
+                    "next_action": "repair_evaluator",
                     "requirement": "invent a new criterion",
                     "probes": "[]",
-                    "reason": "Check these targets.",
+                    "diagnosis": "Check these targets.",
                 }
             ),
             receipt({"quote": "made up"}),
@@ -887,10 +887,10 @@ class EvolutionTests(unittest.TestCase):
             receipt(
                 {
                     "trust": "hold",
-                    "action": "repair_evaluator",
+                    "next_action": "repair_evaluator",
                     "requirement": citation,
                     "probes": "[]",
-                    "reason": "check",
+                    "diagnosis": "check",
                 }
             ),
             receipt({"quote": "unique words"}),
@@ -1079,6 +1079,7 @@ class EvolutionTests(unittest.TestCase):
         self.assertNotIn("private", str(prompts))
         differences = prompts[-1]["observed_differences"]
         self.assertEqual(differences["simulation_trials"], ["trial_0"])
+        self.assertEqual(differences["shared_answer_conflicts"], ["trial_0"])
         self.assertNotIn("trial_0", differences.get("prediction_trials", []))
 
     def test_invariant_challenges_unanimous_sweep_without_disclosing_its_origin(self):
@@ -1819,6 +1820,36 @@ class EvolutionTests(unittest.TestCase):
             request(self.root / "repeat")
         self.assertEqual(self.client.complete.call_count, 4)
 
+    def test_one_public_id_uses_the_same_checks_as_a_list_without_a_restatement(self):
+        trial = {"prediction": probe(["A", "a"], 99), "simulation": {"answer": 2}}
+        dev = {"case-000": probe(["b"], 1)}
+
+        def request(action, value):
+            folder = self.root / str(self.client.complete.call_count)
+            folder.mkdir()
+            self.client.complete.return_value = receipt({
+                **json.loads(plan(action).text), "probes": value,
+            })
+            return propose(
+                self.client, "model", folder, mode="both", goal=GOAL, contract="text",
+                source=WEAK, development={k: {**v, "passed": True} for k, v in dev.items()},
+                history=[{"batch": 1}], experiment={"trials": {"trial_0": trial}},
+            )
+
+        for action, key in (
+            ("repair_evaluator", "case-000"), ("repair_evaluator", "trial_0"),
+            ("add_tasks", "trial_0"), ("continue_program_rsi", "trial_0"),
+        ):
+            self.assertEqual(request(action, key), request(action, json.dumps([key])))
+        self.assertEqual(self.client.complete.call_count, 8)
+        for action, value in (
+            ("continue_program_rsi", "case-000"), ("finish", "trial_0"),
+            ("continue_program_rsi", "trial_0 trial_1"),
+        ):
+            with self.assertRaises(ValueError):
+                request(action, value)
+        self.assertEqual(self.client.complete.call_count, 11)
+
     def test_malformed_probe_recovery_can_only_select_public_ids(self):
         ctx = self.context(GOOD, MIXED)
         dev = checks.measure("image", GOOD, ctx.suite.development)
@@ -1826,8 +1857,8 @@ class EvolutionTests(unittest.TestCase):
         bad = receipt(
             {
                 "trust": "hold",
-                "action": "repair_evaluator",
-                "reason": "Audit miscount",
+                "next_action": "repair_evaluator",
+                "diagnosis": "Audit miscount",
                 "requirement": "",
                 "probes": "invalid",
             }
@@ -2394,6 +2425,40 @@ class EvolutionTests(unittest.TestCase):
         self.assertIn("Repeated", retry["errors"]["case_2"])
         self.assertNotIn("private", json.dumps(retry))
         self.assertNotIn("expected", json.dumps(retry))
+
+    def test_shared_answer_conflicts_require_three_answers_and_do_not_choose_an_action(self):
+        def trial(program, grader, simulation):
+            return {
+                "prediction": probe(["A", "a"], 99),
+                "program": program,
+                "grader": grader,
+                "simulation": simulation,
+            }
+
+        one, two, error = {"answer": 1}, {"answer": 2}, {"error": "invalid"}
+        trials = {
+            "trial_0": trial(two, two, one),  # The simulation can be wrong.
+            "trial_1": trial(one, two, one),
+            "trial_2": trial(two, two, error),
+            "trial_3": trial(error, error, two),
+            "trial_4": trial(two, two, two),  # Only the forecast disagrees.
+        }
+        self.client.complete.return_value = plan("continue_program_rsi")
+        choice = propose(
+            self.client, "model", self.root, mode="both", goal=GOAL, contract="text",
+            source=GOOD, development={}, history=[], experiment={"trials": trials},
+        )
+        self.client.complete.assert_called_once()
+        request = self.client.complete.call_args.args[0]
+        fields = list(request.response_schema["properties"])
+        for order in (fields, sorted(fields)):
+            self.assertLess(order.index("diagnosis"), order.index("next_action"))
+        data = json.loads(request.prompt)
+        self.assertEqual(data["observed_differences"]["shared_answer_conflicts"], ["trial_0"])
+        self.assertEqual(data["experiment"]["trials"], trials)
+        self.assertEqual(choice.reason, "Inspect the observed gap.")
+        self.assertEqual(choice.action, "continue_program_rsi")
+        self.assertEqual(choice.trust, "use")
 
     def test_task_id_uses_blind_execution_without_overwriting_wrong_forecast(self):
         first = probe(["A", "a"], 99)

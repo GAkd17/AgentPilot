@@ -318,8 +318,15 @@ even without hand-written trials. Up to six contrasts appear in
 `coverage_trials`, with one compact example per dimension and type of
 disagreement. The host alternates between challenged agreements, grader
 conflicts and program misses so one kind of evidence cannot fill every slot.
-These rows have no predicted label. The simulation, program
-and grader can all be wrong. Only a verified proposal can change the suite.
+These rows have no predicted label. For any public trial, the host lists
+its ID in `observed_differences.shared_answer_conflicts` when the program
+and grader return the same answer and the blind simulation returns a
+different one. All three must have returned answers. The proposer checks
+the disagreement against the goal and can reject the simulation, investigate
+the grader or seek more evidence. This summary uses existing results and
+requires no extra model call. Only a verified proposal can change the suite.
+The model records its calculation in `diagnosis` before choosing
+`next_action`. The public decision log retains `reason` and `action`.
 
 The proposer also designs a small experiment from the goal, incumbent code,
 development inputs and public progress. It predicts results before seeing the
@@ -407,7 +414,9 @@ probe can propose a different answer. Repeated public inputs count once and
 conflicting targets for the same input invalidate the draft. For a
 repair it can select development and trial IDs to recompute, even if its earlier
 prediction was wrong. An empty repair list requests a fresh computation over
-the public suite and trials together. If an otherwise valid proposal misstates
+the public suite and trials together. A single eligible public ID works
+either on its own or in a one-element array. The host checks the same
+action permissions in both cases. If an otherwise valid proposal misstates
 the probe format or IDs, the host can request a single restatement using
 eligible public IDs for the same action. For a malformed, nonempty task
 addition with no trial IDs available, the proposer can instead supply one
