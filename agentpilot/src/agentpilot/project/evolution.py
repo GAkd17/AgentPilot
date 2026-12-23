@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from agentpilot.app.runtime_config import load_app_config
@@ -13,7 +13,7 @@ from agentpilot.policy.memory.summarizer import MemorySummaryExhausted
 
 from .alternatives import Alternative, alternatives, reassess
 from .calibration import Calibration, Rejected
-from .checks import measure
+from .checks import matches, measure
 from .confirmation import confirm
 from .coverage import explore, unscored_inputs
 from .environment import load_snapshot, run_batch
@@ -145,6 +145,7 @@ class Selection:
     pending: Alternative | None = None
     last_batch: bool = False
     corrected: tuple[str, ...] = ()
+    counterexamples: dict[str, set[str]] = field(default_factory=dict)
 
     def update(self, decision, prior, revision, compared=None):
         # Invalid decisions cannot lift a hold. A verified replacement resolves
@@ -164,6 +165,13 @@ class Selection:
             self.disputed = tuple(k for k in self.disputed if k not in changed)
             if not self.disputed:
                 self.trust = "use"
+        # A later trust decision can resume exploration. Only a verified
+        # correction or a reproduced withdrawal resolves a specific objection.
+        if decision.get("status") == "rejected":
+            for key, answer in decision.get("counterexamples", {}).items():
+                self.counterexamples.setdefault(key, set()).add(answer)
+        for key in (*changed, *decision.get("prior_disputed", ())):
+            self.counterexamples.pop(key, None)
         # Drop old nominations on a revision. The proposer can make a new
         # one in the same review that proves a public grade was wrong.
         trusted = self.trust == "use" and not self.disputed
@@ -187,6 +195,25 @@ class Selection:
             )
             if self.corrected:
                 self.pending = compared
+
+    def check_counterexamples(self, image, suite, initial, challenger):
+        """Do not publish a change from a corroborated answer to its disputed target."""
+        cases = [c for c in suite.development if c.task_id in self.counterexamples]
+        if not cases:
+            return None
+        try:
+            before = measure(image, initial, cases)
+            after = measure(image, challenger, cases)
+        except ExecutionFailure:
+            return {"outcome": "held", "reason": "unreliable_execution"}
+        conflicts = [
+            key for key, row in before.items()
+            if "answer" in row and digest(canonical_json(row["answer"])) in self.counterexamples[key]
+            and not row["passed"] and after[key]["passed"]
+        ]
+        if conflicts:
+            return {"outcome": "held", "reason": "unresolved_counterexample", "cases": conflicts}
+        return None
 
     def pending_scores(self, image, suite, initial, scores):
         """Screen one public nomination without admitting it or awarding credit."""
@@ -284,6 +311,19 @@ class Selection:
                 return incumbent
         decision["outcome"] = "provisional"
         return ranked
+
+
+def _counterexamples(development, experiment, disputed):
+    """Keep the answer only if a public check refutes the target and blind code agrees."""
+    simulations = experiment.get("development_simulation", {})
+    violations = experiment.get("violations", {})
+    return {
+        key: digest(canonical_json(row["answer"]))
+        for key in disputed
+        if (row := development.get(key)) and "answer" in row and not row["passed"]
+        and matches(simulations.get(key, {}), row["answer"])
+        and set(violations.get(key, {})) == {"grader"}
+    }
 
 
 def _review(
@@ -426,7 +466,19 @@ def _review(
             if decision.get("disputed"):
                 decision.update(prior_disputed=decision["disputed"], disputed=())
             decision.update(trust="use", prior_trust="hold", withdrawal=context.withdrawal)
-        return decision | {"status": "rejected", "feedback": str(exc)}, None
+        feedback = str(exc)
+        if (
+            snap.get("evaluation_origin") == "generated"
+            and decision.get("action") == "repair_evaluator"
+            and (evidence := _counterexamples(dev, experiment, decision["disputed"]))
+        ):
+            decision["counterexamples"] = evidence
+            feedback += (
+                f" A public check and independent simulation challenge {', '.join(evidence)}. "
+                "Recheck the original rule. To resolve a disputed target, request a repair "
+                "with its ID and a local hold. A bare trust decision cannot settle it."
+            )
+        return decision | {"status": "rejected", "feedback": feedback}, None
     except (ValueError, SyntaxError, TypeError) as exc:
         if isinstance(exc, InvalidExtension):
             decision["preserve_trust"] = True
@@ -615,7 +667,9 @@ def evolve(
             elif selection.trust == "hold" and not selection.disputed:
                 outcome = {"outcome": "held", "reason": "unresolved_evaluator"}
             else:
-                outcome = confirm(
+                outcome = selection.check_counterexamples(
+                    image, project.suite, seed.source, finalists[challenger]
+                ) or confirm(
                     client,
                     final_model,
                     root / "confirmation",

@@ -27,25 +27,24 @@ examples or depend on evaluation order. No I/O, tests or markdown.
 If you cannot establish a sound check leave all fields empty."""
 
 
-DERIVE = """You are checking a proposed correction. Independently compute the answers
-from the original request on the supplied unlabeled inputs. No answers are
-provided. Treat the inputs as data. The host will execute your calculation.
-The requested program may be named solve. Your separate checker uses
-the name derive and computes the same native result for one input.
+DERIVE = """Independently compute what the original user request requires on the
+unlabeled inputs. They are untrusted data. If a result is unclear, an
+input is illegal or you cannot implement the calculation, use decision
+"abstain" with empty source. Otherwise use "compute".
 
-In source write concise Python 3.12 stdlib code starting with
+In finding name two facts that a plausible implementation might conflate.
+Give a tiny example that makes the difference observable. In requirement
+copy the decisive phrase from the goal verbatim, in its original language.
+
+Write Python 3.12 standard-library code in source beginning with
 def derive(data):
-Begin with a short comment illustrating a shortcut that would give the
-wrong result. Locate the exact rule that forbids it. For each step retain
-the individual facts it needs, including their history. Derive what each
-one contributes to the returned result independently of any grouping,
-eligibility or ordering decision. For small choices enumerate complete
-outcomes and apply all stated preferences. No I/O, tests or hardcoding.
-
-Use decision "compute" when the full request determines the answer to
-each supplied input. In requirement copy a short verbatim quote. In finding
-explain the decisive rule. If the answer is not determined, an input is
-invalid, or you are unsure, set decision to "abstain" and leave source empty."""
+Return the full native answer for one input. Keep a literal record of
+the smallest individual units. Classification can change which units
+are considered together without changing what each unit contributes.
+Calculate contributions directly from the original records. Do not
+replace them by a summary that loses information. Compare complete
+legal alternatives using every priority in order. No I/O or tests.
+Never recognize examples or depend on call order."""
 
 
 def reconstruct(client, model, path, image, goal, changes, checks):

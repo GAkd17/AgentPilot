@@ -288,7 +288,10 @@ rejections. An accepted revision ends that review. If no revision qualifies, the
 last verified snapshot remains active. A rejected change can leave a real gap.
 
 The proposer works on the program and, in open modes, on evaluation design.
-The worker implements the proposed program edits. A review, simulation or
+The worker implements the proposed program edits. In open modes it checks
+the proposed diagnosis against the source and the original goal. It can
+replace a faulty algorithm when a local change would preserve the defect.
+A review, simulation or
 independent implementation is a bounded request with its own inputs and
 receipt. It has no persistent policy or separate optimization loop. The
 evaluation proposer uses English instructions and structured responses. It has
@@ -482,7 +485,8 @@ another call may locate the relevant passage. Only a direct substring of the
 original goal can be highlighted. A disagreement on private cases rejects the draft.
 For changes to public answers, a fresh request receives only the original
 goal and the inputs whose answers would change. This includes incidental
-changes to older cases. The proposer may abstain or cite the goal and write
+changes to older cases. The proposer can abstain. To compute an answer,
+it cites the goal, describes a distinction a shortcut could lose and writes
 `derive(data)` to compute a complete answer from scratch. A blind calculation
 that defines only the public entry point `solve(data)` also works. The
 sandbox chooses the entry point before execution and always uses `derive`
@@ -558,6 +562,20 @@ and `withdrawal`. For a local hold it also records `prior_disputed` before
 clearing the named objections together. Incomplete execution, an invalid
 ID, a partial audit or a protected input prevents withdrawal. Publication
 still requires fresh confirmation.
+
+For a generated evaluator, a rejected repair can leave a specific public
+counterexample. The proposer must have disputed the development ID. Its
+executable check must reject the target while accepting the program answer,
+and a blind simulation must reproduce that answer. The host records the
+answer digest and tells the proposer which IDs need another audit. A later
+`use` can resume exploration. A verified withdrawal or a correction of the
+target clears the corresponding objection.
+
+Before confirmation the host replays any remaining counterexamples on the
+initial program and the nominee. If the initial program gives the recorded
+answer and the nominee switches to the disputed target, the host keeps the
+initial program and reports `unresolved_counterexample` with the affected IDs.
+These observations cannot increase the score or supply confirmation evidence.
 
 **Learning.** Newly prepared generated evaluations and open-mode versions
 record `screen_feedback` in their snapshots. The host reruns each parent and

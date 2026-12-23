@@ -70,7 +70,13 @@ FIXED_GUIDANCE = """Use the development observations to fix the general mechanis
 output is the target. Inspect the actual implementation and correct any mistaken diagnosis
 of the selected mechanism using these observations."""
 
-OPEN_GUIDANCE = """Use the development observations to locate the general mechanism. Derive the
+OPEN_GUIDANCE = """The proposed diagnosis may misidentify the cause. Preserve the intended
+behavioral improvement, but verify the claimed mechanism against the actual
+source before implementing it. If it does not explain the observation, find
+the real cause. Re-derive the simplest complete solution that fits the input
+bounds. Prefer replacing a faulty algorithm to patching a symptom. Ensure
+an answer kept for later cannot be changed by further work.
+Use the development observations to locate the general mechanism. Derive the
 required result directly from the original goal. Treat a generated description
 as an interface hint. It can contradict the user's actual rules. Check the consequences at the
 return statement, including what should be absent or unchanged. The current code

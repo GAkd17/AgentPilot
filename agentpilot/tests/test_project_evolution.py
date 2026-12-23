@@ -1647,6 +1647,81 @@ class EvolutionTests(unittest.TestCase):
         with patch.object(evolution, "measure", side_effect=ExecutionFailure("failed")):
             self.assertIsNone(selection.pending_scores("image", ctx.suite, PROGRAM, {}))
 
+    def test_rejected_repair_needs_a_reproduced_public_counterexample_to_protect_the_seed(self):
+        project = evolution.Project.read(self.seed(GOOD, MIXED))
+        key = "case-000"
+        for i, (origin, violations, simulation, protected) in enumerate((
+            ("generated", {"grader": "case matters"}, REFERENCE, True),
+            ("generated", {"grader": "case matters"}, FOLDED, False),
+            ("generated", {"grader": "wrong", "program": "wrong"}, REFERENCE, False),
+            ("supplied", {"grader": "case matters"}, REFERENCE, False),
+        )):
+            folder = self.root / f"evidence-{i}"
+            folder.mkdir()
+            project.snapshot["evaluation_origin"] = origin
+            self.experiment.side_effect = lambda *args, v=violations: {"violations": {key: v}}
+            self.client.complete.side_effect = [
+                receipt({"source": simulation}), finding(),
+                plan("repair_evaluator", key, trust="hold " + key),
+            ]
+            with patch.object(Calibration, "verify", side_effect=Rejected("Unconfirmed")):
+                decision, revision = evolution._review(
+                    project, GOOD, self.client, "model", "both", folder, [], False, set(), {}
+                )
+            self.assertEqual(decision["status"], "rejected")
+            self.assertIsNone(revision)
+            self.assertEqual(decision.get("counterexamples", {}), {key: digest("2")} if protected else {})
+            self.assertEqual("local hold" in decision["feedback"], protected)
+
+    def test_a_later_use_cannot_publish_the_disputed_answer(self):
+        config = self.seed(GOOD, MIXED)
+        reviews = [
+            ({"status": "rejected", "trust": "hold", "disputed": ("case-000",),
+              "counterexamples": {"case-000": digest("2")}}, None),
+            ({"status": "continue", "trust": "use"}, None),
+        ]
+
+        def run(project, batch_id, rounds, archive, scores):
+            archive[digest(WEAK)] = WEAK
+            scores[digest(WEAK)] = {"development": 2, "comparison": 2}
+            return {"status": "policy_updated"}, []
+
+        with (
+            patch.object(evolution, "_review", side_effect=reviews),
+            patch.object(evolution, "_execute", side_effect=run),
+            patch.object(evolution, "confirm") as confirm,
+        ):
+            out = evolution.evolve(
+                config=config, output=self.root / "objection", mode="both", batches=1
+            )
+        confirm.assert_not_called()
+        self.assertEqual(out["candidate"], digest(WEAK))
+        self.assertEqual(out["selected"], digest(GOOD))
+        self.assertEqual(out["confirmation"], {
+            "outcome": "held", "reason": "unresolved_counterexample", "cases": ["case-000"],
+        })
+
+    def test_a_counterexample_only_protects_its_answer_until_verified_resolution(self):
+        suite = self.context(GOOD, MIXED).suite
+        guard = evolution.Selection(counterexamples={"case-000": {digest("2")}})
+        self.assertIsNone(guard.check_counterexamples("image", suite, GOOD, PROGRAM))
+        self.assertIsNone(guard.check_counterexamples("image", suite, WEAK, GOOD))
+        with patch.object(evolution, "measure", side_effect=ExecutionFailure("timeout")):
+            self.assertEqual(
+                guard.check_counterexamples("image", suite, GOOD, WEAK)["reason"],
+                "unreliable_execution",
+            )
+        guard.update({"trust": "use", "prior_disputed": ("case-001",)}, suite, None)
+        self.assertIn("case-000", guard.counterexamples)
+        guard.update({"trust": "use", "prior_disputed": ("case-000",)}, suite, None)
+        self.assertEqual(guard.counterexamples, {})
+        guard.counterexamples = {"case-000": {digest("2")}, "case-001": {digest("0")}}
+        binding = MIXED.replace("len({v.lower() for v in data})", "len(set(data))")
+        corrected = self.context(GOOD, binding).suite
+        revision = Revision(binding, corrected, 1, True, "confirmed_reference_error", 1)
+        guard.update({"trust": "use"}, suite, revision)
+        self.assertEqual(guard.counterexamples, {"case-001": {digest("0")}})
+
     def test_terminal_oracle_can_protect_a_correct_program_from_a_trusted_wrong_grader(self):
         config = self.seed(GOOD, MIXED)
         self.client.complete.side_effect = [
