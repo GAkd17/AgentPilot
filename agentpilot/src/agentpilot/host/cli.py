@@ -30,16 +30,16 @@ def parser() -> argparse.ArgumentParser:
     prepare.add_argument("--goal", required=True)
     prepare.add_argument("--program", type=Path, help="read-only Python file defining solve(data)")
     prepare.add_argument("--adapter", type=Path, help="read-only Python file defining CONTRACT, reference, tasks and controls")
-    prepare.add_argument("--model", required=True, help="OpenRouter model for the runner and optional generation")
+    prepare.add_argument("--model", required=True, help="OpenRouter model or local:<served-name> for the runner and optional generation")
     prepare.add_argument("--output", required=True, type=Path, help="new private workspace")
     prepare.add_argument("--generate-missing", action="store_true",
-                         help="use paid model calls to generate missing files, sending the goal and supplied program or public contract")
-    prepare.add_argument("--execute", action="store_true", help="also start a paid core run after preparation")
+                         help="send the goal and supplied program or public contract to the model to generate missing files (paid on OpenRouter)")
+    prepare.add_argument("--execute", action="store_true", help="also start a core run after preparation (paid on OpenRouter)")
     prepare.add_argument("--rounds", type=int, help="number of actions for --execute")
     prepare.add_argument("--env-file", type=Path)
     prepare.add_argument("--evolve-batches", type=int,
                          help="opt into a bounded outer loop with --execute (supplied adapters stay fixed)")
-    evolve = actions.add_parser("evolve", help="run paid RSI batches from a prepared Python JSON project")
+    evolve = actions.add_parser("evolve", help="run RSI batches from a prepared Python JSON project (paid on OpenRouter)")
     evolve.add_argument("--config", type=Path, required=True, help="prepared runtime.toml")
     evolve.add_argument("--output", type=Path, required=True, help="fresh, private research directory")
     evolve.add_argument("--batches", type=int, required=True, help="maximum number of program batches")
@@ -47,9 +47,9 @@ def parser() -> argparse.ArgumentParser:
     evolve.add_argument("--reviews", type=int, default=2, help="maximum evaluation proposals per boundary")
     evolve.add_argument("--mode", choices=("auto", "fixed", "tasks", "evaluator", "both"), default="auto",
                         help="authorize changes in a private copy. auto preserves supplied evaluations")
-    evolve.add_argument("--outer-model", help="optional OpenRouter model for evaluation research only")
+    evolve.add_argument("--outer-model", help="OpenRouter model or local:<served-name> for evaluation research")
     evolve.add_argument("--confirmation-model",
-                        help="OpenRouter model for the single final comparison (default: outer model)")
+                        help="OpenRouter model or local:<served-name> for the single final comparison (default: outer model)")
     evolve.add_argument("--env-file", type=Path)
     return result
 

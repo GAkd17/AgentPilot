@@ -335,8 +335,8 @@ def create_dependencies(config, *, focus=None):
     repo, snapshot, suite = load_snapshot(config)
     if not snapshot.get("screen_feedback") or snapshot.get("evaluation_origin") != "generated":
         focus = None
-    client = provider()
     model = config.environment.settings["model"]
+    client = provider(model)
     compat = CompatibilityKey(
         stable_id("goal", suite.goal),
         suite.suite_id,
@@ -425,8 +425,8 @@ def create_dependencies(config, *, focus=None):
         policy_client = ProjectCompletions(client, snapshot["summary_guidance"])
     return AssemblyDependencies(
         providers=ProviderRegistry(
-            completions={"openrouter": policy_client},
-            completion_accounting_reconcilers={
+            completions={client.provider_name: policy_client},
+            completion_accounting_reconcilers=None if client.provider_name == "local" else {
                 "openrouter": GenerationAccountingReconciler(
                     OpenRouterGenerationLookup(api_key=os.environ["OPENROUTER_API_KEY"]),
                     pending_grace_seconds=30,

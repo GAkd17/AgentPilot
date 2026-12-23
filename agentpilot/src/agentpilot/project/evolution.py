@@ -592,7 +592,7 @@ def evolve(
     )
     root = output.resolve()
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
-    client = provider() if mode != "fixed" else None
+    client = provider(model) if mode != "fixed" else None
     image = seed.snapshot["image"]
     coverage = ()
     if mode in ("both", "evaluator") and seed.snapshot.get("evaluation_origin") == "generated":
@@ -670,7 +670,7 @@ def evolve(
                 outcome = selection.check_counterexamples(
                     image, project.suite, seed.source, finalists[challenger]
                 ) or confirm(
-                    client,
+                    client if final_model == model else provider(final_model),
                     final_model,
                     root / "confirmation",
                     project,

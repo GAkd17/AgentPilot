@@ -10,7 +10,7 @@ from agentpilot.domain.common import canonical_json, require_text, utc_now
 
 from .author import prepare_inputs
 from .coverage import unscored_inputs
-from .models import SUMMARY_GUIDANCE, provider, save
+from .models import SUMMARY_GUIDANCE, is_local, provider, save
 from .repository import ENTRY, Repository
 from .sandbox import resolve_image
 
@@ -20,7 +20,8 @@ def digest(value: str):
 
 
 def runtime(model, identity):
-    profile = f"""provider = "openrouter"
+    local = is_local(model)
+    profile = f"""provider = "{'local' if local else 'openrouter'}"
 model = {json.dumps(model, ensure_ascii=False)}
 max_output_tokens = 8192
 temperature = 0.2
@@ -55,7 +56,7 @@ worker_slots = 1
 sqlite_timeout_seconds = 10.0
 lease_ttl_seconds = 120.0
 lease_renew_interval_seconds = 15.0
-require_provider_reported_cost = true
+require_provider_reported_cost = {'false' if local else 'true'}
 
 [environment]
 factory = "agentpilot.project.environment:create_dependencies"
@@ -79,7 +80,7 @@ def prepare(
     initial = program.read_bytes().decode() if program else None
     grader = adapter.read_bytes().decode() if adapter else None
     image = resolve_image()
-    client = provider() if missing else None
+    client = provider(model) if missing else None
     root = output.resolve()
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
     evaluation = root / "evaluation"
@@ -129,6 +130,10 @@ def prepare(
     config.write_text(runtime(model, identity), encoding="utf-8")
     load_app_config(config)
     passed = sum(row["passed"] for row in baseline.values())
+    access = (
+        "AGENTPILOT_LOCAL_PORT and optionally AGENTPILOT_LOCAL_API_KEY"
+        if is_local(model) else "OPENROUTER_API_KEY"
+    )
     instructions = f"""# Python task
 
 {goal}
@@ -142,7 +147,7 @@ The starting program passed {passed}/{len(baseline)} development cases. Each com
 pair has equal weight. The grader compares exact JSON results. No sealed test is implied.
 
 Use Git, Docker with the recorded image, AgentPilot with its openai extra, and
-OPENROUTER_API_KEY for {model}. Review the contract, controls and coverage before
+{access} for {model}. Review the contract, controls and coverage before
 running. From this directory use the authorized IDs and number of rounds.
 
 ```sh

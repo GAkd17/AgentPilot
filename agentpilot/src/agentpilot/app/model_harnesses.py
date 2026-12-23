@@ -870,6 +870,13 @@ def parse_trace_aware_direction(
     )
 
 
+def _supports_native_schema(provider) -> bool:
+    return (
+        getattr(provider, "provider_name", None) == "openrouter"
+        or getattr(provider, "supports_native_schema", False) is True
+    )
+
+
 @dataclass(frozen=True)
 class DurablePromptCompletion:
     """Textual rank/summary completion with stable call replay and cost ledger."""
@@ -893,11 +900,7 @@ class DurablePromptCompletion:
         metadata: Mapping[str, Any] | None = None,
     ) -> str:
         provider = getattr(self.completion, "provider", None)
-        native_schema = (
-            response_schema
-            if getattr(provider, "provider_name", None) == "openrouter"
-            else None
-        )
+        native_schema = response_schema if _supports_native_schema(provider) else None
         result = self.completion.complete(
             CompletionRequest(
                 model=self.model,
@@ -982,7 +985,7 @@ class ProviderProposerHarness:
 
     def _supports_native_schema(self) -> bool:
         provider = getattr(self.completion, "provider", None)
-        return getattr(provider, "provider_name", None) == "openrouter"
+        return _supports_native_schema(provider)
 
     @staticmethod
     def _response_schema(

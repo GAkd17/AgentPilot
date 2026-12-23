@@ -103,9 +103,10 @@ directly. This is the default interactive workflow. It works without a model cal
 during preparation when both files are available.
 
 To test the same path unattended with just a goal, install the core with its
-`openai` extra. Set `OPENROUTER_API_KEY` and `MODEL` to an authorized OpenRouter
-key and model supporting structured outputs. This example uses one action and
-makes paid requests. Git and Docker with the specified Python image are required.
+`openai` extra. For paid OpenRouter calls set `OPENROUTER_API_KEY` and `MODEL` to
+an authorized key and model supporting structured outputs. For local inference,
+use the [loopback configuration](#local-project-inference) below. This example
+uses one action. Git and Docker with the specified Python image are required.
 
 ```bash
 docker pull python:3.12-slim-bookworm
@@ -117,7 +118,7 @@ agentpilot project prepare \
 * Supply `--program solution.py` or `--adapter adapter.py` to reuse existing inputs.
   The new workspace contains a private Git copy. The files you supply stay unchanged.
 * `--generate-missing` authorizes sending the goal and, for a missing adapter, any
-  supplied program to OpenRouter. A separate request extracts any JSON structure
+  supplied program to the selected model. A separate request extracts any JSON structure
   missing from the goal. The adapter author sees the goal and this optional hint.
   The host withholds the supplied implementation from that author. Inspect
   `evaluation/shape.json` for assumptions that slipped into the hint.
@@ -796,10 +797,44 @@ result against an independent workload before claiming a general improvement.
 For stochastic agents or performance metrics, use a binding with repeated paired
 measurements and the benchmark's own held-out protocol.
 
-**Cost and evidence.** These commands make paid OpenRouter requests. The optional
+### Local project inference
+
+For `project prepare` and `project evolve`, start an OpenAI-compatible server
+on loopback with the chosen model. The server must support strict JSON Schema,
+return the served name, a generation ID and token usage, and accept the
+`enable_thinking=false` chat template option. For example, with a compatible
+vLLM installation and sufficient GPU memory, start the server in one shell.
+
+```bash
+vllm serve Qwen/Qwen3.5-9B --host 127.0.0.1 --port 8000 --max-model-len 24576
+```
+
+In the runner shell, choose the same port and prefix the served name with
+`local:`. On a shared machine protect the server with a key and set
+`AGENTPILOT_LOCAL_API_KEY` in the runner environment to match. Keep the key
+out of the command line and prepared files.
+
+```bash
+export AGENTPILOT_LOCAL_PORT=8000
+export MODEL=local:Qwen/Qwen3.5-9B
+agentpilot project prepare --model "$MODEL" --output runs/local-demo \
+  --goal "Return the distinct integers in a JSON array in order of first appearance." \
+  --generate-missing
+agentpilot project evolve --config runs/local-demo/runtime.toml \
+  --output runs/local-search --batches 2 --rounds 1
+```
+
+Local calls go directly to `127.0.0.1` without proxy, redirect or cloud
+fallback. The runtime records token counts and a frozen zero API price.
+This excludes the cost of hardware and electricity. Leave the model overrides
+unset to keep the full project local. An unprefixed override sends that stage's
+inputs to OpenRouter and requires its API key. This setting is scoped to the
+project adapter. Arena keeps its own configuration and accounting.
+
+**Cost and evidence.** OpenRouter requests incur charges. The optional
 `--outer-model` on `project evolve` selects the model for evaluation research only.
 By default it also handles the final comparison. Set `--confirmation-model`
-before starting a run to use a different OpenRouter model for that comparison,
+before starting a run to use a different model for that comparison,
 including the interface check, sampling and independent reference. For example,
 pass `--outer-model "$PROPOSER_MODEL" --confirmation-model "$WORKER_MODEL"` to
 reuse the program model at confirmation. This keeps one comparison and

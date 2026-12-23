@@ -1,4 +1,4 @@
-"""Explicit OpenRouter access for optional preparation and the single-file worker."""
+"""Model access for optional preparation, evaluation research and the project worker."""
 
 from __future__ import annotations
 
@@ -6,10 +6,18 @@ import json
 import os
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 from agentpilot.domain.common import canonical_json, stable_id
 from agentpilot.policy.memory import MEMORY_SUMMARY_CONTRACT
-from agentpilot.providers import CompletionRequest, OpenRouterAdapter, ProviderError
+from agentpilot.providers import (
+    CompletionRequest,
+    FrozenPriceBook,
+    OpenAIAdapter,
+    OpenRouterAdapter,
+    ProviderError,
+    TokenPrice,
+)
 
 SUMMARY_GUIDANCE = """Use concrete operational language in every lesson. The
 memory format checks individual words even when they have an ordinary meaning
@@ -26,6 +34,7 @@ class ProjectCompletions:
     def __init__(self, client, guidance):
         self.client = client
         self.provider_name = client.provider_name
+        self.supports_native_schema = getattr(client, "supports_native_schema", False)
         self.guidance = guidance
 
     def complete(self, request):
@@ -46,7 +55,59 @@ class InvalidResponse(ValueError):
         self.cost_usd = cost_usd
 
 
-def provider():
+def is_local(model):
+    if not model.startswith("local:"):
+        return False
+    if not model.removeprefix("local:").strip():
+        raise ValueError("local: requires a served model name")
+    return True
+
+
+class LocalCompletions:
+    """Use the OpenAI message and receipt contracts with a loopback-only transport."""
+
+    provider_name = "local"
+    supports_native_schema = True
+
+    def __init__(self, model):
+        port = os.getenv("AGENTPILOT_LOCAL_PORT", "")
+        if not port.isascii() or not port.isdigit() or len(port) > 5 or not 1 <= int(port) <= 65535:
+            raise ValueError("Set AGENTPILOT_LOCAL_PORT to the loopback server port")
+        self.url = f"http://127.0.0.1:{int(port)}/v1/chat/completions"
+        self.key = os.getenv("AGENTPILOT_LOCAL_API_KEY")
+        self.model = model
+        self.served = model.removeprefix("local:")
+        # No per-token API charge. Do not claim a provider-reported cost.
+        self.prices = FrozenPriceBook({("openai", self.served): TokenPrice(0, 0)})
+
+    def complete(self, request):
+        import httpx
+
+        if request.model != self.model:
+            raise ProviderError("Local request changed the configured model")
+
+        def create(**payload):
+            if request.disable_reasoning:
+                payload["chat_template_kwargs"] = {"enable_thinking": False}
+            headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
+            response = httpx.post(
+                self.url, json=payload, headers=headers, timeout=900,
+                trust_env=False, follow_redirects=False,
+            )
+            response.raise_for_status()
+            return response.json()
+
+        # Only expose the SDK method the adapter uses. No ambient API key, proxy or retry.
+        endpoint = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        adapter = OpenAIAdapter(endpoint, price_book=self.prices)
+        receipt = adapter.complete(replace(request, model=self.served))
+        return replace(receipt, provider=self.provider_name, model=self.model)
+
+
+def provider(model):
+    if is_local(model):
+        return LocalCompletions(model)
+
     from openai import OpenAI
 
     if not os.getenv("OPENROUTER_API_KEY"):
@@ -100,7 +161,14 @@ def ask(client, model, path, instruction, data, fields):
     receipt = row["receipt"]
     if row["key"] != key:
         raise DispatchError("request changed since dispatch")
-    if not receipt["attestation_id"] or receipt["accounting_status"] != "provider_reported":
+    accounted = receipt["accounting_status"] == "provider_reported"
+    if is_local(model):
+        accounted = (
+            receipt["provider"] == "local" and receipt["model"] == model
+            and receipt["accounting_status"] == "frozen_price" and receipt["cost_usd"] == 0
+            and receipt["input_tokens"] is not None and receipt["output_tokens"] is not None
+        )
+    if not receipt["attestation_id"] or not accounted:
         raise DispatchError(f"model cost unknown. Check {path}")
     if receipt["raw_finish_reason"] == "length":
         raise InvalidResponse(
