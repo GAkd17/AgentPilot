@@ -302,6 +302,10 @@ independent check sees the goal and up to four proposed inputs. If every
 input fails that check, the generator can be repaired within its existing
 attempt budget. The check stays fixed. Accepted examples stay outside new private pairs
 and the terminal sample, including when every implementation agrees.
+If the checker objects without quoting a real precondition, the host leaves
+that optional input out of exploration and task additions. It cannot use
+the objection to impose a new requirement on the user's original inputs.
+The same check covers both halves of a new pair before admission.
 The frozen snapshot can include `unscored_inputs` for the program proposer
 and worker. The host selects one short input per dimension within a 4,096
 character budget and excludes controls and both scored splits. No dimensions,

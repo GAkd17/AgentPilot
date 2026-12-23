@@ -77,7 +77,7 @@ def explore(client, model, folder, project):
             spec = interface_spec(
                 client, model, folder, suite.goal, proposed_inputs=values[:4]
             )
-        issues = list(input_issues(image, spec, suite.goal, values))
+        issues = list(input_issues(image, spec, suite.goal, values, require_clear=True))
         examples = tuple(
             case for case, issue in zip(cases.values(), issues, strict=True) if not issue
         )

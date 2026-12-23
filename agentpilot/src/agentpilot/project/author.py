@@ -512,7 +512,7 @@ def type_issue(spec, goal, side, example):
     return None
 
 
-def input_issues(image, spec, goal, values, *, strict=False):
+def input_issues(image, spec, goal, values, *, strict=False, require_clear=False):
     """Separate cited input violations from a broken precondition checker."""
     source = source_text(spec["input_check"].strip())
     checks = (
@@ -531,13 +531,17 @@ def input_issues(image, spec, goal, values, *, strict=False):
             yield issue
         elif isinstance(clause, str) and clause.strip() and clause in goal:
             yield f"Input violates the precondition {clause!r}."
+        elif require_clear and clause is not None:
+            # An uncited objection cannot impose a new user constraint.
+            # It also cannot certify an optional example for use as evidence.
+            yield "The input check did not clear this example or cite a precondition."
         else:
             yield None
 
 
-def interface_issues(image, spec, goal, values, results):
+def interface_issues(image, spec, goal, values, results, *, require_clear=False):
     """Check both splits locally. A rejected input must cite a real user clause."""
-    issues = input_issues(image, spec, goal, values)
+    issues = input_issues(image, spec, goal, values, require_clear=require_clear)
     for issue, result in zip(issues, results, strict=True):
         if issue:
             yield issue

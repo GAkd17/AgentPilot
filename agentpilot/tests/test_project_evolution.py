@@ -1950,6 +1950,44 @@ class EvolutionTests(unittest.TestCase):
         restate = json.loads(self.client.complete.call_args.args[0].prompt)
         self.assertEqual(restate["choices"], {"trial_1": prediction})
 
+    def test_uncited_objections_leave_optional_inputs_unverified(self):
+        spec = {
+            **COMPATIBLE,
+            "input_check": "def violation(x): return 'too long' if len(x) > 2 else None",
+        }
+        project = evolution.Project.read(self.seed())
+        self.client.complete.side_effect = [
+            receipt({"source": "def generate(seed): return 'size', ['z'] * (3 if seed else 2)"}),
+            receipt(spec),
+        ]
+        valid = (("size", ["z", "z"]),)
+        self.assertEqual(coverage.explore(self.client, "model", self.root / "draws", project), valid)
+
+        ctx = self.context()
+        ctx.coverage = (*valid, ("long", ["q"] * 3))
+        self.client.complete.return_value = receipt(spec)
+        self.client.complete.side_effect = None
+        _, excluded = ctx.screen_public([probe(["a"] * 3, 1), probe(["a"] * 2, 1)])
+        self.assertEqual(excluded, {'["a","a","a"]'})
+        self.assertEqual(ctx.coverage, valid)
+
+    def test_uncited_objection_to_an_optional_private_pair_cannot_change_scores(self):
+        ctx = self.context()
+        self.client.complete.side_effect = [
+            receipt({"case_0": "accept"}),
+            receipt({"source": REFERENCE}),
+            receipt({
+                **COMPATIBLE,
+                "input_check": "def violation(x): return 'too long' if len(x) > 2 else None",
+            }),
+            receipt({"case_0": '["unseen","unseen","unseen"]'}),
+        ]
+        with self.assertRaisesRegex(Rejected, "new pairs failed"):
+            ctx.verify(Proposal("add_tasks", "test", (probe(["z", "z"], 1),)))
+        self.assertEqual(self.client.complete.call_count, 4)
+        for call in self.client.complete.call_args_list:
+            self.assertNotIn("unseen", call.args[0].prompt)
+
     def test_domain_check_cannot_see_private_cases_or_labels(self):
         config = self.seed()
         self.client.complete.side_effect = [

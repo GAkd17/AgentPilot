@@ -492,13 +492,15 @@ class Calibration:
         issues = interface_issues(
             self.image, spec, self.suite.goal, values,
             [{"answer": p["expected"]} for p in fresh],
+            require_clear=True,
         )
         invalid = {canonical_json(x) for x, issue in zip(values, issues, strict=True) if issue}
         if self.coverage:
             # This check sees concrete, unlabeled examples. It can identify a
             # precondition the first, goal-only check missed elsewhere too.
             checks = input_issues(
-                self.image, spec, self.suite.goal, [x for _, x in self.coverage]
+                self.image, spec, self.suite.goal, [x for _, x in self.coverage],
+                require_clear=True,
             )
             self.coverage = tuple(
                 case for case, issue in zip(self.coverage, checks, strict=True)
@@ -657,6 +659,7 @@ class Calibration:
                 self.image, spec, self.suite.goal,
                 [json.loads(c.specification)["input"] for c in cases],
                 [{"answer": y} for y in labels(additions)],
+                require_clear=True,
             )):
                 raise Rejected("The new pairs failed independent input or output checks.")
         # Check all changed behavior including private examples locally. A private
