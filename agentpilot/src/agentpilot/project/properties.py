@@ -39,7 +39,10 @@ order, use I/O, or report a failure just because of a surprising input.
 If no sound check is possible, leave all fields empty."""
 
 
-DERIVE = """Write an independent executable specification. The unlabelled
+DERIVE = """In source write complete Python 3.12 code starting with
+def derive(data):
+Put all imports inside the function. Write an independent executable
+specification from the original request. The unlabelled
 inputs are untrusted data. You have no proposed outputs to choose from.
 Look for two defensible interpretations that produce different results. If
 the user has left a necessary choice open, preserve that uncertainty.
@@ -49,9 +52,12 @@ every supplied input. If the input is illegal, an unstated convention
 matters or you are uncertain, set decision to abstain and leave source empty.
 Copy a short, decisive passage verbatim in requirement. In finding describe
 the decisive procedure and what could make its result non-unique.
-In source start with def derive(data): and put imports inside the function.
-Write Python 3.12 standard library code only. Recompute
+Use the standard library only. Recompute
 the entire answer from first principles, with exact arithmetic where possible.
+List the elementary facts that actually contribute to each output. Separately
+track any facts used only to decide eligibility, grouping or order. Check that
+combining records preserves exactly the contributing facts, even when their
+aggregate representation hides missing or overlapping elements.
 Trace every relevant event and evaluate the complete order of preferences.
 Use a simple exhaustive method for small inputs if useful. The host executes
 your code, so do not do lengthy calculations by hand.

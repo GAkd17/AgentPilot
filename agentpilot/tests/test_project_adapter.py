@@ -147,7 +147,7 @@ class ProjectTests(unittest.TestCase):
             receipt({"source": BASE, "contract": CONTRACT, "blocked": "none"}),
             receipt(COMPATIBLE),
             receipt({"correct_0": "1", "wrong_0": "2", "correct_1": "0", "wrong_1": "1"}),
-            receipt({"case": "none", "issue": "", "expected": ""}),
+            receipt({"case": "none", "assessment": "", "expected": ""}),
             receipt({"case_0": '["b", "a", "b"]', "case_1": "[]"}),
             receipt({"case_1": '["private"]'}),
             receipt({"source": PROGRAM}),
@@ -321,7 +321,7 @@ class ProjectTests(unittest.TestCase):
                         "requirement": "unique words", "finding": "Count every word once.",
                         "invariant": "def violation(p): return 'count' if len(set(p[0]))!=p[1] else None",
                     }),
-                    receipt({"case": "none", "issue": "", "expected": ""}),
+                    receipt({"case": "none", "assessment": "", "expected": ""}),
                     receipt({"source": f"def generate(seed): return {draw}"}),
                     receipt({"case_0": '["HIDDEN","hidden"]', "case_1": '["private"]'}),
                     receipt({"source": PROGRAM}),
@@ -376,9 +376,9 @@ class ProjectTests(unittest.TestCase):
     def test_review_repairs_an_observed_contradiction_before_freezing_the_suite(self):
         client = Mock()
         client.complete.side_effect = [
-            receipt({"case": "case_0", "issue": "Duplicate words must count once", "expected": "1"}),
+            receipt({"case": "case_0", "assessment": "Duplicate words must count once", "expected": "1"}),
             receipt({"source": "def reference(data): return len(set(data))"}),
-            receipt({"case": "none", "issue": "", "expected": ""}),
+            receipt({"case": "none", "assessment": "", "expected": ""}),
         ]
         repaired, check = author.review_reference(
             "image",
@@ -395,6 +395,9 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(checks.answers("image", repaired, "reference", [["new", "new"]]), [{"answer": 1}])
         first, repair, second = [json.loads(c.args[0].prompt) for c in client.complete.call_args_list]
         self.assertEqual(first["observations"]["case_0"]["output"], 2)
+        fields = list(client.complete.call_args_list[0].args[0].response_schema["properties"])
+        for order in (fields, sorted(fields)):
+            self.assertEqual(order[0], "assessment")
         self.assertEqual(second["observations"]["case_0"]["output"], 1)
         self.assertEqual(first["observations"]["case_0"]["input"], second["observations"]["case_0"]["input"])
         self.assertEqual(repair, {"goal": GOAL, "contract": CONTRACT})
@@ -402,7 +405,7 @@ class ProjectTests(unittest.TestCase):
     def test_three_incompatible_public_answers_need_a_blind_check_and_disproof(self):
         client = Mock()
         client.complete.side_effect = [
-            receipt({"case": "case_0", "issue": "Wrong count", "expected": "3"}),
+            receipt({"case": "case_0", "assessment": "Wrong count", "expected": "3"}),
             receipt({"source": "def reference(data): return len(set(data))"}),
             receipt({"source": "def reference(data): return len(dict.fromkeys(data))"}),
             receipt({
@@ -425,7 +428,7 @@ class ProjectTests(unittest.TestCase):
 
     def test_unknown_case_is_not_assent_and_only_retries_public_review_format_once(self):
         client = Mock()
-        client.complete.return_value = receipt({"case": "", "issue": "", "expected": ""})
+        client.complete.return_value = receipt({"case": "", "assessment": "", "expected": ""})
         with self.assertRaisesRegex(ValueError, "No usable public reference review"):
             author.review_reference(
                 "image", GOAL, "def reference(data): return len(set(data))", CONTRACT,
@@ -439,7 +442,7 @@ class ProjectTests(unittest.TestCase):
         client = Mock()
         base = "def reference(data): return len(set(data))"
         client.complete.side_effect = [
-            receipt({"case": "case_0", "issue": "Count all words", "expected": "2"}),
+            receipt({"case": "case_0", "assessment": "Count all words", "expected": "2"}),
             receipt({"source": "def reference(data): return len(dict.fromkeys(data))"}),
         ]
         checked, check = author.review_reference(
@@ -471,7 +474,7 @@ class ProjectTests(unittest.TestCase):
     def test_unparseable_prediction_requires_independent_confirmation(self):
         base = "def reference(data): return data.upper()"
         client = Mock()
-        report = receipt({"case": "case_0", "issue": "Incorrect casing", "expected": "ABC"})
+        report = receipt({"case": "case_0", "assessment": "Incorrect casing", "expected": "ABC"})
         client.complete.side_effect = [report, receipt({"source": base})]
         args = (
             "image", "Convert to uppercase", base, "Text in and out",
@@ -494,7 +497,7 @@ class ProjectTests(unittest.TestCase):
             receipt({"source": BASE, "contract": CONTRACT, "blocked": "none"}),
             receipt(COMPATIBLE),
             receipt({"correct_0": "1", "wrong_0": "2", "correct_1": "0", "wrong_1": "1"}),
-            receipt({"case": "none", "issue": "", "expected": ""}),
+            receipt({"case": "none", "assessment": "", "expected": ""}),
             receipt({"case_0": '["a","a","a"]', "case_1": '["b"]'}),
         ]
         report = prepare(**args, generate_missing=True)
@@ -524,7 +527,7 @@ class ProjectTests(unittest.TestCase):
             }),
             receipt({"source": BASE, "contract": CONTRACT, "blocked": "none"}),
             receipt({"correct_0": "1", "wrong_0": "2", "correct_1": "0", "wrong_1": "1"}),
-            receipt({"case": "none", "issue": "", "expected": ""}),
+            receipt({"case": "none", "assessment": "", "expected": ""}),
             receipt({"case_0": '["a","a","a"]', "case_1": '["b"]'}),
         ]
         report = prepare(**args, generate_missing=True)
@@ -547,7 +550,7 @@ class ProjectTests(unittest.TestCase):
             receipt(COMPATIBLE),
             receipt({"source": BASE, "contract": CONTRACT, "blocked": "none"}),
             receipt({"correct_0": "1", "wrong_0": "2", "correct_1": "0", "wrong_1": "1"}),
-            receipt({"case": "none", "issue": "", "expected": ""}),
+            receipt({"case": "none", "assessment": "", "expected": ""}),
             receipt({"case_0": '["a","a","a"]', "case_1": '["b"]'}),
         ]
         author.prepare_inputs("image", GOAL, PROGRAM, None, self.root, "model", client)
@@ -706,7 +709,7 @@ class ProjectTests(unittest.TestCase):
                     receipt({"requirement": "", "negative": "", "input_check": ""}),
                     draft, draft, receipt({"source": f"def variant(data): return {answer}"}),
                     receipt({"correct_0": "1", "wrong_0": "2", "correct_1": "2", "wrong_1": "1"}),
-                    receipt({"case": "none", "issue": "", "expected": ""}),
+                    receipt({"case": "none", "assessment": "", "expected": ""}),
                     receipt({"case_0": '["other","other"]', "case_1": '["a","b"]'}),
                 ]
                 args = ("image", goal, PROGRAM, None, folder, "model", client)

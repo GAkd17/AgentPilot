@@ -225,23 +225,27 @@ class Selection:
     def nominate_last(self, project, record, initial, scores):
         """The last worker edit has no subsequent public comparison round."""
         if (
-            self.fixed or self.trust != "use" or self.disputed or self.pending
+            self.fixed or self.trust != "use" or self.disputed or self.corrected
             or record["status"] != "policy_updated"
             or not record.get("actions")
         ):
             return
+        baseline = scores[initial]["development"]
+        if self.pending and len(self.pending.development_passes) > baseline:
+            return
         # Follow the proposer's action order. Never shop for a nomination using
         # private gains. A failed screen ends selection for the entire run.
         for edit in alternatives(project, record, initial).values():
-            if len(edit.development_passes) > scores[initial]["development"]:
-                if edit.retestable:
-                    self.pending = edit
-                    self.last_batch = True
+            if len(edit.development_passes) > baseline:
+                # Commit to the public gain before inspecting eligibility.
+                # An older tie cannot become a fallback after a failed screen.
+                self.last_batch = True
+                self.pending = edit if edit.retestable else None
                 return
 
     def challenger(self, initial, best, scores, decisions):
         """One nomination before confirmation. A tied edit earns no policy credit."""
-        if self.fixed or best != initial or self.trust != "use":
+        if self.fixed or best != initial or self.trust != "use" or self.last_batch:
             return best
         for decision in reversed(decisions):
             key = decision.get("compared_program")

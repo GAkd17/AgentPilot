@@ -331,6 +331,10 @@ the grader or seek more evidence. This summary uses existing results and
 requires no extra model call. Only a verified proposal can change the suite.
 The model records its calculation in `diagnosis` before choosing
 `next_action`. The public decision log retains `reason` and `action`.
+The decision receives the trial rows, blind results, checks and prior
+dispute status. Earlier hypotheses and explanations remain available to
+the investigation stage and in the logs. The host omits them from the
+decision request so the model can assess the evidence afresh.
 
 The proposer also designs a small experiment from the goal, incumbent code,
 development inputs and public progress. It predicts results before seeing the
@@ -521,6 +525,8 @@ hold. See `preserve_trust` on rejected requests. An invalid trust declaration
 still triggers a global hold. The host uses measured differences to select a
 working seed without asking a model to vote on the two programs.
 
+For a repair by public ID, the host also includes all development IDs
+named in the hold in that same blind audit. Repeated inputs count once.
 An explicit global hold or a local hold with every disputed input covered
 by the requested public audit allows one reconsideration after independent
 execution reproduces every audited answer. The proposer receives its concern,
@@ -528,8 +534,9 @@ the original goal and the public inputs. For a global hold it can inspect
 the independent implementation and must give each answer. For a local
 hold it writes a fresh calculation without seeing either implementation.
 This must reproduce every audited answer and frozen positive control in
-both orders. In either case, withdrawal requires an explicit `use` decision,
-a passage from the goal and an explanation of the error.
+both orders. Withdrawal requires an explicit `use` decision, a passage
+from the goal and an explanation of the error. The host also accepts the
+literal word `withdraw` for a verified local retraction.
 The rejected correction remains rejected. The host records `prior_trust`
 and `withdrawal`. For a local hold it also records `prior_disputed` before
 clearing the named objections together. Incomplete execution, an invalid
@@ -554,7 +561,8 @@ never assigns retroactive reward. Fixed-mode copies use the original rule.
 **Delivery.** A completed open-mode run can compare one challenger
 against the starting program. During research and after an interruption,
 `best.py` keeps the starting program. An unresolved global hold blocks a
-replacement. If the starting program still leads, the latest trusted proposer
+replacement. If the starting program still leads and the final batch has
+no priority nomination below, the latest trusted proposer
 comparison of an admitted edit tied on both scores can nominate that edit for
 the single terminal test. This requires a trusted ranking and leaves batch
 selection and policy credit unchanged.
@@ -572,11 +580,14 @@ must be trusted with no disputes left. The edit must now beat the initial
 program on at least one such case and pass the same screening and blind
 test below. The report records `proposer_comparison_after_correction`.
 
-The final batch has no subsequent review. If there is still
-no nomination and the ranking is trusted, the host considers the first
-edit in proposal order that passed more development cases than the initial
-program. Only an inconclusive positive edit qualifies. No second edit is
-tried if that one fails. The report identifies this path with
+The final batch has no subsequent review. A nomination backed by a
+verified correction or a public gain retains its place. Otherwise, with
+trusted scores, the first final edit in proposal order that passes more
+development cases than the initial program takes priority over a tie.
+The host commits to that choice using public results alone. Only an
+inconclusive positive edit qualifies. If it fails eligibility or screening,
+the host stops without testing an earlier tie or another edit.
+The report identifies a successful nomination with
 `final_batch_inconclusive_gain`.
 
 The host remeasures the edit against the initial program on

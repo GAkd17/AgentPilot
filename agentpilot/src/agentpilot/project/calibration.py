@@ -402,7 +402,7 @@ class Calibration:
             ("trust", "requirement", "finding", "source"),
         )
         if (
-            response["trust"].strip().lower() != "use"
+            response["trust"].strip().lower() not in ("use", "withdraw")
             or not grounded_requirement(self.suite.goal, response)
             or not response["source"].strip()
         ):

@@ -810,15 +810,17 @@ class EvolutionTests(unittest.TestCase):
         for i, (selected, source, clear) in enumerate((
             (ids, GOOD, True), (ids, "def solve(data): return 1", False),
             (ids, "def solve(data): return len(set(data)) if data else 9", False),
-            (ids[:1], GOOD, False),
+            (ids[:1], GOOD, True),
+            (ids[:1], "def solve(data): return 1", False),
         )):
             folder = self.root / f"local-{i}"
             folder.mkdir()
             self.client.complete.side_effect = [
-                plan("repair_evaluator", *selected, trust="hold " + " ".join(ids)),
+                plan("repair_evaluator", *selected, trust="hold " + ", ".join(ids)),
                 receipt({"source": REFERENCE}),
                 receipt({
-                    "trust": "use", "requirement": "unique words",
+                    "trust": "use" if selected == ids else "withdraw",
+                    "requirement": "unique words",
                     "finding": "Duplicates count only once.", "source": source,
                 }),
             ]
@@ -830,11 +832,10 @@ class EvolutionTests(unittest.TestCase):
             self.assertEqual(decision["trust"], "use" if clear else "hold")
             self.assertEqual(decision["disputed"], () if clear else ids)
             self.assertEqual(decision.get("prior_disputed"), ids if clear else None)
-            self.assertEqual((folder / "reconsider.json").exists(), selected == ids)
-            if selected == ids:
-                prompt = json.loads(self.client.complete.call_args.args[0].prompt)
-                self.assertEqual(set(prompt), {"goal", "concern", "inputs"})
-                self.assertNotIn("private", str(prompt))
+            prompt = json.loads(self.client.complete.call_args.args[0].prompt)
+            self.assertEqual(set(prompt), {"goal", "concern", "inputs"})
+            self.assertEqual(prompt["inputs"], [["one", "one"], ["a", "b"]])
+            self.assertNotIn("private", str(prompt))
 
     def test_partial_execution_and_uncovered_disputes_cannot_trigger_retraction(self):
         for i, (disputed, code) in enumerate((
@@ -1608,6 +1609,25 @@ class EvolutionTests(unittest.TestCase):
         with patch.object(evolution, "alternatives", return_value={"a": first, "b": later}):
             selection.nominate_last(None, record, "base", scores)
         self.assertIsNone(selection.pending)
+
+    def test_final_public_gain_precedes_a_tie_without_a_second_private_screen(self):
+        start, tie = digest(PROGRAM), digest(WEAK)
+        scores = {key: {"development": 1, "comparison": 1} for key in (start, tie)}
+        decisions = [{"trust": "use", "compared_program": tie}]
+        record = {"status": "policy_updated", "actions": [{"id": "final"}]}
+        tied = Alternative(WEAK, "prior", False, ("case-000",))
+        for eligible in (True, False):
+            selection = evolution.Selection(trust="use", pending=tied)
+            self.assertEqual(selection.challenger(start, start, scores, decisions), tie)
+            final = Alternative(GOOD, "final", eligible, ("case-000", "case-001"))
+            with patch.object(evolution, "alternatives", return_value={"candidate_0": final}):
+                selection.nominate_last(None, record, start, scores)
+            self.assertTrue(selection.last_batch)
+            self.assertIs(selection.pending, final if eligible else None)
+            self.assertEqual(selection.challenger(start, start, scores, decisions), start)
+            with patch.object(evolution, "measure", side_effect=ExecutionFailure("failed")):
+                self.assertIsNone(selection.pending_scores("image", self.context().suite, PROGRAM, scores))
+            self.assertEqual(selection.challenger(start, start, scores, decisions), start)
 
     def test_terminal_screen_requires_an_unadmitted_gain_without_any_lost_case(self):
         ctx = self.context()
@@ -2484,7 +2504,9 @@ class EvolutionTests(unittest.TestCase):
         self.client.complete.return_value = plan("continue_program_rsi")
         choice = propose(
             self.client, "model", self.root, mode="both", goal=GOAL, contract="text",
-            source=GOOD, development={}, history=[], experiment={"trials": trials},
+            source=GOOD, development={},
+            history=[{"reason": "prior claim", "trust": "hold", "disputed": ["case-000"]}],
+            experiment={"trials": trials, "hypothesis": "prior claim", "finding": "prior claim"},
         )
         self.client.complete.assert_called_once()
         request = self.client.complete.call_args.args[0]
@@ -2494,6 +2516,8 @@ class EvolutionTests(unittest.TestCase):
         data = json.loads(request.prompt)
         self.assertEqual(data["observed_differences"]["shared_answer_conflicts"], ["trial_0"])
         self.assertEqual(data["experiment"]["trials"], trials)
+        self.assertNotIn("prior claim", request.prompt)
+        self.assertEqual(data["history"], [{"trust": "hold", "disputed": ["case-000"]}])
         self.assertEqual(choice.reason, "Inspect the observed gap.")
         self.assertEqual(choice.action, "continue_program_rsi")
         self.assertEqual(choice.trust, "use")
