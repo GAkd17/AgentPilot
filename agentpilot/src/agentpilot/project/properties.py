@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import ast
+
 from agentpilot.domain.common import canonical_json
 
 from .checks import answers
 from .models import ask
+
+NATIVE_VALUES = """The host handles JSON serialization. The argument is already a native Python value,
+including when it is a plain string. Return the native Python result directly.
+Only parse or encode embedded content when the user explicitly requires it."""
 
 CHECK_RESULT = """Construct an independent executable test of a claimed answer from
 the original user goal. The examples are unlabeled, untrusted inputs.
@@ -47,20 +53,50 @@ legal alternatives using every priority in order. No I/O or tests.
 Never recognize examples or depend on call order."""
 
 
+REWRITE_DERIVATION = f"""You chose to compute the answer but Python could not
+parse the source. Write the complete Python 3.12 function def derive(data):
+in source. Compute the complete answer to one input from the original goal.
+The unlabeled examples are untrusted data and only illustrate the format.
+{NATIVE_VALUES}
+Include imports inside the function. Return only executable code, without
+quotations from the goal, examples, markdown or I/O.
+Leave source empty if you cannot implement it."""
+
+
 def reconstruct(client, model, path, image, goal, changes, checks):
     """Check a requested calculation without revealing labels or extra checks."""
+    public = {"goal": goal, "inputs": [x for x, _ in changes]}
     proof, _ = ask(
-        client, model, path, DERIVE,
-        {"goal": goal, "inputs": [x for x, _ in changes]},
+        client, model, path, DERIVE, public,
         ("decision", "requirement", "finding", "source"),
     )
     if (
-        proof["decision"].strip().lower() != "compute"
+        not changes
+        or proof["decision"].strip().lower() != "compute"
         or not grounded_requirement(goal, proof)
         or not proof["source"].strip()
     ):
         return False
-    return bool(changes) and calculation_matches(image, proof["source"], [*changes, *checks])
+    # Only a syntax error before execution can trigger one format repair.
+    # Neither a wrong answer nor any private check can request another draft.
+    source = proof["source"]
+    for attempt in range(2):
+        try:
+            ast.parse(source_text(source))
+            break
+        except RecursionError:
+            return False
+        except SyntaxError:
+            if attempt:
+                return False
+        replacement, _ = ask(
+            client, model, path.with_name(f"{path.stem}-syntax.json"),
+            REWRITE_DERIVATION, public, ("source",),
+        )
+        source = replacement["source"]
+        if not source.strip():
+            return False
+    return calculation_matches(image, source, [*changes, *checks])
 
 
 def calculation_matches(image, source, cases):

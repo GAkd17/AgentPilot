@@ -850,7 +850,11 @@ request containing only the goal. A rebuilt input
 checker with invalid syntax can receive one parser diagnostic. An empty
 or unreadable draft can use that attempt for a compact replacement. A reproduced
 correction request can add one reconsideration. Changed public answers require
-one blind executable calculation. Allow for an optional candidate
+one blind executable calculation. If the proposer chose to compute a result,
+cited the goal and supplied code that Python cannot parse, it can rewrite
+the source once before execution. It receives only the same goal and unlabeled
+public inputs. An abstention, runtime error or incorrect answer cannot trigger
+this rewrite. Allow for an optional candidate
 comparison generator and an optional generator with up to two repairs
 when searching against a simulation, including a nominated edit challenge,
 comparison retries, an input transformation with up to two repairs, a probe restatement when

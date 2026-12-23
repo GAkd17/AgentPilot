@@ -420,6 +420,48 @@ class EvolutionTests(unittest.TestCase):
             {"goal": GOAL, "inputs": [["ONE", "one"]]},
         )
 
+    def test_unparseable_blind_computation_gets_only_public_inputs_once(self):
+        path = self.root / "derivation.json"
+        self.client.complete.side_effect = [
+            derivation("Count unique words in a list"),
+            receipt({"source": "def derive(data): return len(set(data))"}),
+        ]
+        for _ in range(2):
+            self.assertTrue(reconstruct(
+                self.client, "model", path, "image", GOAL,
+                [(["one", "one"], 1)], [(["unseen"], 1)],
+            ))
+        self.assertEqual(self.client.complete.call_count, 2)
+        self.assertTrue((self.root / "derivation-syntax.json").is_file())
+        for call in self.client.complete.call_args_list:
+            self.assertEqual(
+                json.loads(call.args[0].prompt),
+                {"goal": GOAL, "inputs": [["one", "one"]]},
+            )
+
+    def test_syntax_retry_cannot_relax_grounding_or_answer_checks(self):
+        for i, draft in enumerate(("", "bad syntax", "def derive(data): return 1")):
+            with self.subTest(draft=draft):
+                self.client.reset_mock()
+                self.client.complete.side_effect = [
+                    derivation("not executable Python"), receipt({"source": draft}),
+                ]
+                self.assertFalse(reconstruct(
+                    self.client, "model", self.root / f"retry-{i}.json", "image", GOAL,
+                    [(["one"], 1)], [([], 0)],
+                ))
+                self.assertEqual(self.client.complete.call_count, 2)
+        self.client.reset_mock()
+        self.client.complete.side_effect = [receipt({
+            "decision": "compute", "finding": "Unrelated", "requirement": "unrelated",
+            "source": "invalid Python",
+        })]
+        self.assertFalse(reconstruct(
+            self.client, "model", self.root / "ungrounded.json", "image", GOAL,
+            [(["one"], 1)], [([], 0)],
+        ))
+        self.client.complete.assert_called_once()
+
     def test_ambiguity_cannot_trigger_an_executable_tie_break(self):
         ctx = self.context(WEAK, MIXED)
         self.client.complete.return_value = derivation("")

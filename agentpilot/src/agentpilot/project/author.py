@@ -18,7 +18,7 @@ from .checks import (
     measure,
 )
 from .models import DispatchError, InvalidResponse, ask, save
-from .properties import refutes, source_text
+from .properties import NATIVE_VALUES, refutes, source_text
 from .repository import functions
 from .sandbox import ExecutionFailure, invoke
 
@@ -215,10 +215,6 @@ Put all calculations and discarded objections in answer_check. Use assessment
 only to report one proven error. Give its exact case ID and the corrected
 answer. If no error survives, set case to the literal string 'none' and
 leave assessment and expected empty."""
-
-NATIVE_VALUES = """The host handles JSON serialization. The argument is already a native Python value,
-including when it is a plain string. Return the native Python result directly.
-Only parse or encode embedded content when the user explicitly requires it."""
 
 REPAIR = f"""In the source field write the complete Python 3.12 code itself.
 The host executes this string directly. Start with def reference(data): and
