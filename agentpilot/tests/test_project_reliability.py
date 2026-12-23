@@ -261,6 +261,18 @@ class ConfirmationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "could not evaluate"):
             list(author.input_issues("image", spec, GOAL, [[]], strict=True))
 
+    def test_uncited_objections_cannot_supply_terminal_gains_or_trigger_redraws(self):
+        check = "def violation(data): return 'too long' if len(data) > 2 else None"
+        with patch.dict(COMPATIBLE, input_check=check):
+            result = self.compare(
+                "['ordinary'+str(seed)] * 2",
+                "['stress'+str(seed)] * (2 if seed < 16 else 3)",
+            )
+        self.assertEqual(result["invalid_inputs"], {"ordinary": 0, "stress": confirmation.DRAWS})
+        self.assertEqual(result["sizes"], {"ordinary": confirmation.DRAWS, "stress": 0})
+        self.assertEqual(result["reason"], "insufficient_fresh_cases")
+        self.assertEqual(self.client.complete.call_count, 3)
+
     def test_only_fresh_deduplicated_inputs_can_supply_independent_support(self):
         result = self.compare(
             "['one','one']",
@@ -806,6 +818,19 @@ class ConfirmationTests(unittest.TestCase):
         self.assertEqual(result["reference"]["frozen"], digest(faulty))
         self.assertEqual(result["outcome"], "held")
         self.assertEqual(self.client.complete.call_count, 9)
+
+    def test_uncleared_witness_cannot_replace_the_reference(self):
+        faulty = "def reference(data): return 42 if 'z' in data else len(set(data))"
+        check = "def violation(data): return 'maybe invalid' if data == ['z', 'z'] else None"
+        with patch.dict(COMPATIBLE, input_check=check):
+            result = self.compare(
+                "['z',str(seed)] * 2", "['y'+str(seed)] * 2",
+                oracle=faulty, invariant="def violation(p): return 'high' if p[1]>10 else None",
+                reconsideration=REFERENCE, assessment={"witness": '["z","z"]'},
+            )
+        self.assertEqual(result["reference"]["status"], "unresolved")
+        self.assertEqual(result["reference"]["frozen"], digest(faulty))
+        self.assertFalse((self.root / "confirmation" / "prediction.json").exists())
 
     def test_shared_error_can_select_an_excluded_pilot_but_cannot_supply_its_label(self):
         faulty = "def reference(data): return 42 if 'z' in data else len(set(data))"

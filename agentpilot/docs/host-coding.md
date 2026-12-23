@@ -302,10 +302,11 @@ independent check sees the goal and up to four proposed inputs. If every
 input fails that check, the generator can be repaired within its existing
 attempt budget. The check stays fixed. Accepted examples stay outside new private pairs
 and the terminal sample, including when every implementation agrees.
-If the checker objects without quoting a real precondition, the host leaves
-that optional input out of exploration and task additions. It cannot use
-the objection to impose a new requirement on the user's original inputs.
-The same check covers both halves of a new pair before admission.
+If the checker objects without quoting a real precondition, the host
+cannot use that objection to impose a new requirement on the user's
+original inputs. Generated evidence still needs a clear result. This applies
+to exploration, new task pairs, generated comparison inputs, control
+experiments, reference witnesses and terminal samples.
 The frozen snapshot can include `unscored_inputs` for the program proposer
 and worker. The host selects one short input per dimension within a 4,096
 character budget and excludes controls and both scored splits. No dimensions,
@@ -655,7 +656,8 @@ ordinary ranking throughout.
    reports `pilot_errors` and `pilot_inputs` for that attempt. These counts
    stay local. An incomplete input predicate can also cause such a mismatch.
    Freeze all samplers before drawing 256 private seeds per sampler. Failed
-   draws and inputs that violate a cited requirement consume their budget.
+   draws and inputs the checker does not clear consume their budget.
+   They supply no evidence and get no replacement draws.
    Exclude repeats from pilots, either split, controls, recorded public
    experiments or another workload. A broken input checker blocks publication.
 4. Derive a separate executable reference from the original goal, top-level

@@ -353,7 +353,7 @@ def investigate(
         audit["witness"] = digest(canonical_json(witness))
         if not grounded_requirement(goal, review):
             return freeze("unresolved")
-        if any(input_issues(image, spec, goal, [witness], strict=True)):
+        if any(input_issues(image, spec, goal, [witness], strict=True, require_clear=True)):
             return freeze("unresolved")
 
         if shared or key in choices:

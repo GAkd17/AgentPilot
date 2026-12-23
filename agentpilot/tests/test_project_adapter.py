@@ -781,6 +781,26 @@ class ProjectTests(unittest.TestCase):
         self.assertIn("at least two words", retry["errors"]["case_0"])
         self.assertNotIn("keep", json.dumps(retry))
 
+    def test_uncited_objection_to_generated_comparison_requires_a_fresh_input(self):
+        client = Mock()
+        client.complete.side_effect = [
+            receipt({"case_0": '["private","private","private"]'}),
+            receipt({"case_0": '["kept","kept"]'}),
+        ]
+        spec = {
+            **COMPATIBLE,
+            "input_check": "def violation(x): return 'too long' if len(x) > 2 else None",
+        }
+        source = author.pair_cases(
+            "image", GOAL, BASE, CONTRACT, [["repeat", ["x", "x"]]],
+            self.root, "model", client, spec=spec,
+        )
+        self.assertIn("kept", source)
+        self.assertNotIn("private", source)
+        retry = client.complete.call_args.args[0].prompt
+        self.assertNotIn("private", retry)
+        self.assertNotIn("too long", retry)
+
     def test_private_generation_can_transform_only_missing_examples_in_the_sandbox(self):
         client = Mock()
         client.complete.side_effect = [

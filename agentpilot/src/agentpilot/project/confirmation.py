@@ -178,15 +178,17 @@ def _workloads(project, seeds, spec, exposed, draft, supplement, review_outputs)
 
     def generate(code, sample):
         rows = _stable(image, code, "generate", sample)
-        # The sampling phase cannot inspect program scores. Failed draws
-        # count against the budget, and explicit rule violations are excluded.
+        # Only cleared draws can supply evidence. An uncited objection
+        # consumes the draw without imposing a rule on the user's inputs.
         draws = [
             (seed, row["answer"])
             for seed, row in zip(sample, rows, strict=True)
             if "answer" in row
         ]
         values = [value for _, value in draws]
-        issues = list(input_issues(image, spec, suite.goal, values, strict=True))
+        issues = list(input_issues(
+            image, spec, suite.goal, values, strict=True, require_clear=True,
+        ))
         valid = [draw for draw, issue in zip(draws, issues, strict=True) if not issue]
         return valid, next(filter(None, issues), "")
 

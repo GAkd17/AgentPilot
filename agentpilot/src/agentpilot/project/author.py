@@ -830,7 +830,7 @@ def _challenge_recovery(client, model, folder, image, goal, spec, dev, source, c
         if "answer" in row and (key := canonical_json(row["answer"])) not in known:
             fresh.setdefault(key, row["answer"])
     values = list(fresh.values())
-    issues = input_issues(image, spec, goal, values, strict=True)
+    issues = input_issues(image, spec, goal, values, strict=True, require_clear=True)
     legal = [x for x, issue in zip(values, issues, strict=True) if not issue]
     if not legal:
         raise ControlMismatch("No fresh legal input for the control experiment.")
@@ -987,7 +987,7 @@ def pair_cases(image, goal, base, contract, dev, folder, model, client, *, spec=
     def issues(values):
         results = answers(image, base, "reference", values)
         if spec:
-            return interface_issues(image, spec, goal, values, results)
+            return interface_issues(image, spec, goal, values, results, require_clear=True)
         return (r.get("error") for r in results)
 
     for attempt in range(3):
