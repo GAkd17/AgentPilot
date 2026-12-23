@@ -61,6 +61,8 @@ ignore local `.env` files; it cannot be enabled from `.env` itself.
 | `OPENSPACE_WEB_SEARCH_PROVIDER` | Comma-separated search providers in priority order, e.g. `keenable,duckduckgo`. An explicit `web.search.provider_order` takes precedence. | — |
 | `KEENABLE_API_KEY` | Optional key for searches that explicitly select Keenable. The key alone does not enable it. | — |
 | `OPENSPACE_KEENABLE_SEARCH_URL` | Optional trusted endpoint that receives the search query and any configured Keenable key | — |
+| `TINYFISH_API_KEY` | Key for searches that explicitly select TinyFish. The key alone does not enable it. | — |
+| `OPENSPACE_TINYFISH_SEARCH_URL` | Optional trusted endpoint that receives the search query and the TinyFish key | — |
 | `OPENSPACE_WEB_FETCH_MODEL` | Optional model override for applying prompts to fetched pages | — |
 | `OPENSPACE_ENABLE_RECORDING` | Record execution traces | `true` |
 | `OPENSPACE_MAX_OUTPUT_TOKENS_RECOVERY_LIMIT` | Number of no-tool max-output recovery nudges before stopping a turn | `3` |
@@ -269,6 +271,17 @@ apply locally to the returned links. Keenable uses its
 [public endpoint](https://docs.keenable.ai/api-reference/search-public) by
 default, subject to per-IP limits. Set `KEENABLE_API_KEY` for authenticated
 requests.
+
+#### Optional TinyFish search
+
+Set `web.search.provider_order` to `["tinyfish"]` or set
+`OPENSPACE_WEB_SEARCH_PROVIDER=tinyfish`, plus `TINYFISH_API_KEY`, to send
+search queries to [TinyFish](https://docs.tinyfish.ai/tinysearch/api/search).
+Add `duckduckgo` after `tinyfish` to retry there on errors. Domain filters are
+sent to TinyFish when they fit its 1,000-character limit and are also applied
+locally to the returned links. A longer domain list is applied locally only,
+so it can return fewer results. Results default to US/English. TinyFish may
+log search queries and use them to improve its service.
 
 ### Security config (`config_security.json`)
 

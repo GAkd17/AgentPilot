@@ -300,7 +300,7 @@ def validate_domains(
 
 
 def _normalize_domain(domain: str) -> str:
-    domain = domain.strip().lower()
+    domain = domain.strip().lower().removesuffix(".")
     if domain.startswith("*."):
         domain = domain[2:]
     return domain[4:] if domain.startswith("www.") else domain
@@ -484,7 +484,31 @@ class TavilySearchProvider(WebSearchProvider):
         return ProviderSearchResponse(results=tuple(results), provider=self.name)
 
 
-KEENABLE_SNIPPET_MAX_CHARS = 1000
+SEARCH_SNIPPET_MAX_CHARS = 1000
+KEENABLE_SNIPPET_MAX_CHARS = SEARCH_SNIPPET_MAX_CHARS
+
+
+def _bounded_snippet(value: Any) -> str | None:
+    snippet = value.strip() if isinstance(value, str) else ""
+    if len(snippet) > SEARCH_SNIPPET_MAX_CHARS:
+        snippet = snippet[:SEARCH_SNIPPET_MAX_CHARS - 1] + "…"
+    return snippet or None
+
+
+def _web_result_url(value: Any) -> str | None:
+    """Skip malformed search results without discarding the whole response."""
+    if not isinstance(value, str):
+        return None
+    url = value.strip()
+    try:
+        parsed = urlparse(url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None:
+            return None
+    except ValueError:
+        return None
+    if any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url):
+        return None
+    return url
 
 
 class KeenableSearchProvider(WebSearchProvider):
@@ -546,10 +570,84 @@ class KeenableSearchProvider(WebSearchProvider):
 
 def _keenable_snippet(item: Mapping[str, Any]) -> str | None:
     description = str(item.get("description") or "").strip()
-    snippet = description or str(item.get("snippet") or "").strip()
-    if len(snippet) > KEENABLE_SNIPPET_MAX_CHARS:
-        snippet = snippet[:KEENABLE_SNIPPET_MAX_CHARS - 1] + "…"
-    return snippet or None
+    return _bounded_snippet(description or str(item.get("snippet") or ""))
+
+
+TINYFISH_MAX_QUERY_CHARS = 2000
+TINYFISH_MAX_DOMAIN_FILTER_CHARS = 1000
+
+
+class TinyFishSearchProvider(WebSearchProvider):
+    """TinyFish web search (https://docs.tinyfish.ai/tinysearch/api/search). Needs TINYFISH_API_KEY.
+
+    Sends no location or language, so TinyFish uses its US/English default.
+    """
+
+    name = "tinyfish"
+
+    def __init__(
+        self,
+        *,
+        api_key: str | None = None,
+        endpoint: str | None = None,
+        max_results: int = DEFAULT_MAX_RESULTS,
+    ) -> None:
+        key = api_key or os.getenv("TINYFISH_API_KEY") or ""
+        self.api_key = key.strip() if isinstance(key, str) else key
+        self.endpoint = endpoint or os.getenv(
+            "OPENSPACE_TINYFISH_SEARCH_URL", "https://api.search.tinyfish.ai"
+        )
+        self.max_results = max(1, max_results)
+
+    async def search(
+        self,
+        *,
+        query: str,
+        allowed_domains: Sequence[str] | None = None,
+        blocked_domains: Sequence[str] | None = None,
+        context: Any = None,
+        abort_event: asyncio.Event | None = None,
+    ) -> ProviderSearchResponse:
+        if not self.api_key:
+            raise WebSearchProviderError("TINYFISH_API_KEY is not set")
+        # aiohttp can echo a malformed header value, key included, in its error.
+        if not isinstance(self.api_key, str) or not all("!" <= c <= "~" for c in self.api_key):
+            raise WebSearchProviderError("TINYFISH_API_KEY is malformed")
+        params = {"query": query[:TINYFISH_MAX_QUERY_CHARS]}
+        include = ",".join(_normalize_domain(d) for d in allowed_domains or () if d and d.strip())
+        exclude = ",".join(_normalize_domain(d) for d in blocked_domains or () if d and d.strip())
+        # Longer lists are applied locally only, as the API caps them at 1,000 characters.
+        if include and exclude and len(include) + len(exclude) <= TINYFISH_MAX_DOMAIN_FILTER_CHARS:
+            params["include_domains"], params["exclude_domains"] = include, exclude
+        elif include and len(include) <= TINYFISH_MAX_DOMAIN_FILTER_CHARS:
+            params["include_domains"] = include
+        elif exclude and len(exclude) <= TINYFISH_MAX_DOMAIN_FILTER_CHARS:
+            params["exclude_domains"] = exclude
+        data = await _get_json(
+            self.endpoint,
+            params=params,
+            headers={"X-API-Key": self.api_key, "X-TF-Client-Name": "openspace"},
+            abort_event=abort_event,
+            allow_redirects=False,
+            redact=self.api_key,
+        )
+        items = data.get("results") if isinstance(data, Mapping) else None
+        if not isinstance(items, list):
+            raise WebSearchProviderError("TinyFish returned no results list")
+        hits = tuple(
+            SearchHit(
+                title=item["title"] if isinstance(item.get("title"), str) and item["title"] else url,
+                url=url,
+                snippet=_bounded_snippet(item.get("snippet")),
+            )
+            for item in items
+            if isinstance(item, Mapping) and (url := _web_result_url(item.get("url")))
+        )
+        hits = filter_hits_by_domain(hits, allowed_domains, blocked_domains)[: self.max_results]
+        return ProviderSearchResponse(
+            results=(SearchResult(tool_use_id="web_search_tinyfish", content=hits),),
+            provider=self.name,
+        )
 
 
 class BraveSearchProvider(WebSearchProvider):
@@ -748,6 +846,8 @@ async def _request_text(
     headers: Mapping[str, str] | None = None,
     json_payload: Mapping[str, Any] | None = None,
     abort_event: asyncio.Event | None = None,
+    allow_redirects: bool = True,
+    redact: str | None = None,
 ) -> tuple[str, str | None]:
     timeout = aiohttp.ClientTimeout(total=SEARCH_TIMEOUT_SECONDS)
     async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -758,6 +858,7 @@ async def _request_text(
                 params=params,
                 headers=headers,
                 json=json_payload,
+                allow_redirects=allow_redirects,
             )
         )
         if abort_event is not None:
@@ -772,10 +873,14 @@ async def _request_text(
                 raise asyncio.CancelledError("WebSearch aborted")
         response = await request_task
         async with response:
+            if not allow_redirects and 300 <= response.status < 400:
+                raise WebSearchProviderError(f"HTTP {response.status} from {url}: redirect not followed")
             body = await response.text()
             if response.status >= 400:
+                # Error bodies are logged; redact before cutting so no key prefix survives.
+                shown = body.replace(redact, "[redacted]") if redact else body
                 raise WebSearchProviderError(
-                    f"HTTP {response.status} from {url}: {body[:500]}"
+                    f"HTTP {response.status} from {url}: {shown[:500]}"
                 )
             return body, response.headers.get("content-type")
 
@@ -786,9 +891,17 @@ async def _get_json(
     params: Mapping[str, str],
     headers: Mapping[str, str] | None = None,
     abort_event: asyncio.Event | None = None,
+    allow_redirects: bool = True,
+    redact: str | None = None,
 ) -> Any:
     body, _content_type = await _request_text(
-        "GET", url, params=params, headers=headers, abort_event=abort_event
+        "GET",
+        url,
+        params=params,
+        headers=headers,
+        abort_event=abort_event,
+        allow_redirects=allow_redirects,
+        redact=redact,
     )
     return json.loads(body)
 
@@ -842,6 +955,8 @@ def _provider_from_name(name: str, *, max_results: int = DEFAULT_MAX_RESULTS) ->
         return BraveSearchProvider(max_results=max_results)
     if normalized == "keenable":
         return KeenableSearchProvider(max_results=max_results)
+    if normalized == "tinyfish":
+        return TinyFishSearchProvider(max_results=max_results)
     if normalized in {"serpapi", "serp"}:
         return SerpAPISearchProvider(max_results=max_results)
     if normalized in {"duckduckgo", "ddg"}:
@@ -1021,6 +1136,7 @@ __all__ = [
     "TavilySearchProvider",
     "BraveSearchProvider",
     "KeenableSearchProvider",
+    "TinyFishSearchProvider",
     "SerpAPISearchProvider",
     "DuckDuckGoHTMLSearchProvider",
     "WEB_SEARCH_TOOL_NAME",

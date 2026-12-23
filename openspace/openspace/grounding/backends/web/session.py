@@ -33,6 +33,7 @@ from openspace.tools.web_search_tool import (
     MAX_SEARCH_USES,
     SerpAPISearchProvider,
     TavilySearchProvider,
+    TinyFishSearchProvider,
     WebSearchProvider,
     WebSearchTool,
 )
@@ -265,6 +266,8 @@ def _build_search_provider(
         return BraveSearchProvider(max_results=max_results)
     if normalized == "keenable":
         return KeenableSearchProvider(max_results=max_results)
+    if normalized == "tinyfish":
+        return TinyFishSearchProvider(max_results=max_results)
     if normalized in {"serpapi", "serp"}:
         return SerpAPISearchProvider(max_results=max_results)
     if normalized in {"duckduckgo", "ddg"}:
