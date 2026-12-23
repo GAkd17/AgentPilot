@@ -524,7 +524,8 @@ def _rescore_revision(project, revision, archive, best, candidate):
 
 
 def evolve(
-    *, config, output, batches, rounds=1, reviews=2, mode="auto", outer_model=None
+    *, config, output, batches, rounds=1, reviews=2, mode="auto", outer_model=None,
+    confirmation_model=None,
 ):
     if any(type(n) is not int or n < 1 for n in (batches, rounds, reviews)):
         raise ValueError("batches, rounds and reviews must be positive integers")
@@ -532,6 +533,10 @@ def evolve(
     mode = resolve_mode(mode, seed.snapshot)
     model = (
         seed.model if outer_model is None else require_text(outer_model, "outer_model")
+    )
+    # Choose before any observations. A failed confirmation cannot switch models.
+    final_model = (
+        model if confirmation_model is None else require_text(confirmation_model, "confirmation_model")
     )
     root = output.resolve()
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -554,6 +559,7 @@ def evolve(
     report = {
         "mode": mode,
         "outer_model": model if mode != "fixed" else None,
+        "confirmation_model": final_model if mode != "fixed" else None,
         "program_model": seed.model,
         "initial": best,
         "initial_suite": project.suite.suite_id,
@@ -611,7 +617,7 @@ def evolve(
             else:
                 outcome = confirm(
                     client,
-                    model,
+                    final_model,
                     root / "confirmation",
                     project,
                     seed.source,

@@ -311,6 +311,7 @@ def confirm(client, model, folder, project, original, candidate, exposed):
     image = snap["image"]
     suite = project.suite
     plan = {
+        "model": model,
         "initial": digest(original),
         "candidate": digest(candidate),
         "suite": suite.suite_id,

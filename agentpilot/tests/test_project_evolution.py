@@ -171,7 +171,10 @@ class EvolutionTests(unittest.TestCase):
         snapshot = config.parent / "evaluation/snapshot.json"
         before = snapshot.read_bytes()
         with patch.object(evolution, "run_batch", return_value=self.batch()) as run:
-            out = evolution.evolve(config=config, output=self.root / "fixed", batches=2)
+            out = evolution.evolve(
+                config=config, output=self.root / "fixed", batches=2, confirmation_model="unused",
+            )
+        self.assertIsNone(out["confirmation_model"])
         self.assertEqual(run.call_count, 2)
         version = evolution.Project.read(out["config"])
         self.assertEqual(evolution.resolve_mode("auto", version.snapshot), "fixed")
@@ -718,6 +721,7 @@ class EvolutionTests(unittest.TestCase):
             )
         self.assertEqual(out["status"], "finished")
         self.assertEqual(out["outer_model"], "review-model")
+        self.assertEqual(out["confirmation_model"], "review-model")
         self.assertEqual(out["program_model"], "model")
         self.assertEqual(run.call_count, 1)
         self.assertEqual(run.call_args.kwargs["rounds"], 2)
@@ -1688,8 +1692,16 @@ class EvolutionTests(unittest.TestCase):
 
         with patch.object(evolution, "_execute", side_effect=run) as execute:
             report = evolution.evolve(
-                config=config, output=self.root / "exhausted", mode="both", batches=3
+                config=config, output=self.root / "exhausted", mode="both", batches=3,
+                outer_model="research", confirmation_model="final",
             )
+        self.assertEqual(report["confirmation_model"], "final")
+        self.assertEqual(
+            [call.args[0].model for call in self.client.complete.call_args_list],
+            ["research"] * 3 + ["final"] * 4,
+        )
+        frozen = json.loads((self.root / "exhausted/confirmation/plan.json").read_text())
+        self.assertEqual(frozen["model"], "final")
         self.assertEqual(execute.call_count, 2)
         self.assertEqual(report["status"], "planning_exhausted")
         self.assertEqual(report["confirmation"]["reason"], "replicated_gain")

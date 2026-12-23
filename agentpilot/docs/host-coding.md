@@ -601,8 +601,8 @@ the challenger even when it never entered the batch archive.
 With no challenger there are no terminal calls. A fixed run keeps the
 ordinary ranking throughout.
 
-1. Freeze the two program digests, active evaluation, random seed, sampling
-   budget and decision rule in `confirmation/plan.json`.
+1. Freeze the two program digests, active evaluation, confirmation model,
+   random seed, sampling budget and decision rule in `confirmation/plan.json`.
 2. Check the input predicate before generating workloads. When it declares
    restrictions but has no return expression that could report a violation,
    ask the proposer to derive it again from the goal alone. An unresolved
@@ -759,6 +759,13 @@ measurements and the benchmark's own held-out protocol.
 
 **Cost and evidence.** These commands make paid OpenRouter requests. The optional
 `--outer-model` on `project evolve` selects the model for evaluation research only.
+By default it also handles the final comparison. Set `--confirmation-model`
+before starting a run to use a different OpenRouter model for that comparison,
+including the interface check, sampling and independent reference. For example,
+pass `--outer-model "$PROPOSER_MODEL" --confirmation-model "$WORKER_MODEL"` to
+reuse the program model at confirmation. This keeps one comparison and
+the same admission criteria. The selected model's rates apply. Fixed runs
+and runs without a challenger make no confirmation calls.
 Each review may involve paid calls for experiments, simulation, conflict resolution,
 decisions, new code, checks and controls. Allow for one initial coverage
 generator with up to two repairs, an input check with optional type clarification
@@ -784,8 +791,8 @@ recovery, one executable check, one further derivation for a shared error
 with one possible revision, one request for a distinguishing
 example and one separate prediction for a shared error or selected pilot.
 Agreement between the active grader and the independent reference
-on all diagnostic pilots skips this investigation. The outer model handles
-these calls. The costs apply even when publication is withheld.
+on all diagnostic pilots skips this investigation. The costs apply even
+when publication is withheld.
 Batch limits are not dollar caps. The original prepared
 directory stays unchanged.
 Keep the output private. Inspect `evolution.json` for decisions, score changes,

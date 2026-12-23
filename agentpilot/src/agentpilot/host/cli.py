@@ -48,6 +48,8 @@ def parser() -> argparse.ArgumentParser:
     evolve.add_argument("--mode", choices=("auto", "fixed", "tasks", "evaluator", "both"), default="auto",
                         help="authorize changes in a private copy. auto preserves supplied evaluations")
     evolve.add_argument("--outer-model", help="optional OpenRouter model for evaluation research only")
+    evolve.add_argument("--confirmation-model",
+                        help="OpenRouter model for the single final comparison (default: outer model)")
     evolve.add_argument("--env-file", type=Path)
     return result
 
@@ -83,7 +85,8 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 payload = evolve(config=arguments.config, output=arguments.output,
                                  batches=arguments.batches, rounds=arguments.rounds,
-                                 reviews=arguments.reviews, mode=arguments.mode, outer_model=arguments.outer_model)
+                                 reviews=arguments.reviews, mode=arguments.mode, outer_model=arguments.outer_model,
+                                 confirmation_model=arguments.confirmation_model)
             except Exception as exc:  # noqa: BLE001 - sanitize runtime errors
                 return _write_runtime_error(exc)
         elif arguments.action == "prepare":
