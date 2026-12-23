@@ -212,8 +212,8 @@ agentpilot project prepare \
   new request from the goal alone. Allow one structural repair. If the rebuilt
   input checker has a syntax error, the proposer can correct it once using
   the parser diagnostic and that goal-only draft. If the response was
-  unreadable, the same attempt can instead produce a compact checker from
-  the goal alone. Allow one public challenge
+  unreadable or the checker was blank, the same attempt can produce a
+  compact checker from the goal alone. Allow one public challenge
   to the input check and two development
   review calls with one format retry each. Supplied files skip their generation steps. Supplying only
   a program adds one call to extract the interface hint. The runner has its
@@ -794,7 +794,8 @@ and a blind simulation per review when coverage inputs are available. The
 generator and its public inputs are recorded in `coverage/`. Each independent
 interface review can redraft an unreadable response once with a shorter
 request containing only the goal. A rebuilt input
-checker with invalid syntax can receive one parser diagnostic. A reproduced
+checker with invalid syntax can receive one parser diagnostic. An empty
+or unreadable draft can use that attempt for a compact replacement. A reproduced
 correction request can add one reconsideration. Changed public answers require
 one blind executable calculation. Allow for an optional candidate
 comparison generator and an optional generator with up to two repairs

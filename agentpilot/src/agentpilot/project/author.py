@@ -503,14 +503,14 @@ def interface_spec(client, model, folder, goal, *, proposed_inputs=()):
                 {"goal": goal}, domain_fields,
             )
         except InvalidResponse:
-            # Spend the syntax repair attempt on a fresh draft if none was readable.
-            compact, cost = ask(
+            repair = None
+        # An empty string parses as a Python module but supplies no predicate.
+        if repair is None or not source_text(repair["input_check"]).strip():
+            repair, cost = ask(
                 client, model, folder / "input-retry.json", COMPACT_DOMAIN,
                 {"goal": goal}, domain_fields,
             )
-            spec.update(compact)
         else:
-            spec.update(repair)
             try:
                 ast.parse(source_text(repair["input_check"]).strip())
             except SyntaxError as exc:
@@ -520,9 +520,10 @@ def interface_spec(client, model, folder, goal, *, proposed_inputs=()):
                     {"goal": goal, "draft": repair["input_check"], "diagnostic": str(exc)},
                     ("input_check",),
                 )
-                spec.update(corrected)
+                repair.update(corrected)
             except RecursionError:
                 raise InvalidResponse("The input check is too deeply nested.", cost) from None
+        spec.update(repair)
         if not _can_report(spec):
             raise InvalidResponse("The input check is still unusable after repair.", cost)
     return spec

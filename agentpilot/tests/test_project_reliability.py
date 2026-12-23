@@ -743,12 +743,13 @@ class ConfirmationTests(unittest.TestCase):
         empty = {**COMPATIBLE, "input_check": ""}
         self.client.complete.side_effect = [
             receipt(empty), receipt({"preconditions": "", "input_check": ""}),
+            receipt({"preconditions": "", "input_check": ""}),
         ]
         result = confirmation.confirm(
             self.client, "model", self.root / "empty", self.project, PROGRAM, GOOD, set()
         )
         self.assertEqual(result["reason"], "invalid_input_check")
-        self.assertEqual(self.client.complete.call_count, 2)
+        self.assertEqual(self.client.complete.call_count, 3)
         self.assertEqual(json.loads(self.client.complete.call_args.args[0].prompt), {"goal": GOAL})
         self.assertFalse((self.root / "empty/cases.json").exists())
 

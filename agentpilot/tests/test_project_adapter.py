@@ -720,17 +720,22 @@ class ProjectTests(unittest.TestCase):
             self.assertEqual(list(author.input_issues("image", spec, GOAL, [["sample"]])), [None])
 
     def test_unreadable_domain_repair_uses_the_syntax_attempt_without_examples(self):
-        for i, code in enumerate(("def violation(data): return None", "def violation(data)")):
+        truncated = receipt({}, raw_finish_reason="length")
+        blank = receipt({"preconditions": "", "input_check": "   "})
+        valid = COMPATIBLE["input_check"]
+        for i, (draft, code) in enumerate((
+            (truncated, valid), (blank, valid), (truncated, "def violation(data)"),
+        )):
             folder = self.root / str(i)
             folder.mkdir()
             client = Mock()
             client.complete.side_effect = [
                 receipt({**COMPATIBLE, "input_check": ""}),
-                receipt({}, raw_finish_reason="length"),
+                draft,
                 receipt({"preconditions": "", "input_check": code}),
             ]
             args = client, "model", folder, GOAL
-            if i:
+            if code != valid:
                 with self.assertRaisesRegex(InvalidResponse, "still unusable"):
                     author.interface_spec(*args, proposed_inputs=[["sample"]])
             else:
