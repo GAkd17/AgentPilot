@@ -55,40 +55,41 @@ Three components help your agent self-improve:
 
 ## 🔥 News
 
-### [2026.12.22] [Feature] Trading-News at Market Close
+**Weekly highlights · Dec 17 to 23, 2026**
 
-Add `--news` to `rsi-arena-trading prepare` to let your strategy search the previous 30 days of news. [Trading-News](./arena/docs/trading-news.md) filters articles by when they became available and adjusts the daily cutoff for early market closes.
+- **[2026.12.22] [Benchmark]** Simulate the same [trading strategy](./arena/docs/trading.md) with and without [news available at market close](./arena/docs/trading-news.md).
+- **[2026.12.18] [Benchmark]** Ask an agent to [predict a Polymarket outcome](./arena/docs/polymarket-news.md) using only information available at the time.
+- **[2026.12.17] [Feature]** Let [Codex](./arena/docs/open-learning-codex.md) pick practice tasks, study failures, and revise an agent’s code before a blind test.
 
-### [2026.12.21] [Feature] Simulated Portfolio Trading
+### [2026.12.15] [Feature] Wish-Driven Evolution
 
-Choose portfolio weights at market close and simulate trades at the next open, including fees and slippage. The [Trading benchmark](./arena/docs/trading.md) uses private validation periods to select a strategy, then compares it with the starting strategy over the same unseen trading days.
+> “Help me prepare for my first book club discussion.”
 
-### [2026.12.18] [Feature] Historical Polymarket Forecasts
+Give AgentPilot an open-ended goal. It designs **[tasks and evaluation criteria that evolve together](./agentpilot/docs/environment-adapters.md#calibrating-an-open-ended-evaluation)**.
 
-[Replay a Polymarket forecast](./arena/docs/polymarket-news.md) with Pi. Give it a historical market brief and a searchable archive of news captured before the forecast cutoff. RSI Arena keeps the official outcome hidden until it scores Pi's **Yes** or **No** prediction.
+A reading guide might pass every check yet leave you with nothing to say. AgentPilot can add a task about starting the discussion and check whether the guide suggests a question about a specific scene. [Try the example](./agentpilot/docs/environment-adapters.md#try-the-text-example).
 
-### [2026.12.17] [Feature] Open Learning with Codex
+### [2026.12.13] [Showcase] LeetCode Hot 100 Visual Debugger
 
-Enable [Open Learning](./arena/docs/open-learning-codex.md) with `profile = "open_learning"` in `[baseline.config]`. The Codex Judge chooses training tasks, inspects feedback and edits the solver. It can nominate the current version or return to a saved checkpoint for evaluation on unseen tasks.
-
-### [2026.12.16] [Feature] Token Usage and Simpler Setup in RSI Arena
-
-Use `rsi-arena-usage` to see input and output token counts for the optimizer, harness, and judge. The report flags incomplete records. In `agentpilot-arena-setup`, choose a model for each role or change just the solver with `--solver-model`. For a quick **Terminal-Bench 2.1** run, `--tb2-split 4 4` selects four tasks from each development group.
-
-### [2026.12.15] [Feature] Adaptive Evaluation for Open-Ended Tasks
-
-Define your own **evaluation tasks and criteria**, or generate them from a plain-language goal. AgentPilot can apply **recursive self-improvement (RSI)** to the evaluation itself. It looks for flawed solutions that still pass, then adds checks that catch those flaws while accepting valid alternatives. [Try the text example](./agentpilot/docs/environment-adapters.md#try-the-text-example).
-
-### [2026.12.14] [Feature] Flexible Task Sampling and Small-Scale Experiments in RSI Arena
-RSI Arena now supports configurable development task splits and reproducible task sampling. Users can specify task IDs, sample tasks with a fixed random seed, or define custom sampling strategies. For Terminal-Bench 2.1, users can run smaller experiments with fewer development tasks, making it easier to debug agent implementations, validate changes, and iterate at a lower computational cost before launching full-scale experiments.
-
-### [2026.12.13] [Showcase] Visual Debugging Harness for LeetCode Hot 100 — [Try it live](https://hkuds.github.io/AgentPilot/showcase/leetcode/)
-
-We used **AgentPilot**, our recursive self-improvement (RSI) framework, to evolve a visual debugging harness for all **LeetCode Hot 100** problems. Write your own **Python** or **C++** solution, set breakpoints, and watch variables, pointers, and data structures change at each step. Trace passing and failing runs to see where a calculation goes wrong. If your code has a syntax error, the editor highlights the line and shows a hint.
+We used AgentPilot to evolve a visual debugger for all 100 problems. Step through your own **Python** or **C++** solution and watch variables, pointers, and data structures change. [Try it live](https://hkuds.github.io/AgentPilot/showcase/leetcode/) · [Watch in 4K](https://hkuds.github.io/AgentPilot/media/leetcode-hot-100-4k.mp4)
 
 <p align="center">
   <a href="https://hkuds.github.io/AgentPilot/media/leetcode-hot-100-4k.mp4" title="Watch the 4K demo"><img src="https://raw.githubusercontent.com/HKUDS/AgentPilot/gh-pages/media/leetcode-hot-100-1080p.webp" width="100%" alt="Four debugging sessions zoom out to show all 100 LeetCode problems. Watch the 4K demo."></a>
 </p>
+
+<details>
+<summary><strong>All 8 updates</strong> · Dec 13 to 22, 2026</summary>
+
+- **[2026.12.22] [Benchmark]** Add `--news` to `rsi-arena-trading prepare` to search [30 days of news](./arena/docs/trading-news.md) up to each market close, including early closes.
+- **[2026.12.21] [Benchmark]** The [trading simulator](./arena/docs/trading.md) takes portfolio weights at the close and executes trades at the next open with fees and slippage.
+- **[2026.12.18] [Benchmark]** [Replay a Polymarket forecast](./arena/docs/polymarket-news.md) with Pi. RSI Arena hides the result until it scores the yes/no prediction.
+- **[2026.12.17] [Feature]** Set `profile = "open_learning"` in `[baseline.config]` to let the [Codex Judge](./arena/docs/open-learning-codex.md) submit the latest solver or a saved checkpoint.
+- **[2026.12.16] [Feature]** Run `rsi-arena-usage` to see [token counts by role](./arena/README.md#-inspect-or-resume). In [Arena setup](./agentpilot/integrations/arena/README.md#optional-setup-shortcuts), use `--solver-model` to change just the solver or `--tb2-split 4 4` for a small Terminal-Bench 2.1 run.
+- **[2026.12.15] [Feature]** [Define tasks and criteria](./agentpilot/docs/environment-adapters.md#calibrating-an-open-ended-evaluation) yourself or generate them from a goal. New checks must catch flawed answers while accepting valid alternatives.
+- **[2026.12.14] [Feature]** Run smaller RSI Arena experiments by choosing task IDs, sampling with a fixed seed, or defining your own sampling rules.
+- **[2026.12.13] [Showcase]** [Debug a LeetCode Hot 100 solution](https://hkuds.github.io/AgentPilot/showcase/leetcode/) with breakpoints and live views of variables, pointers, and data structures.
+
+</details>
 
 ## ✨ Key Features
 
