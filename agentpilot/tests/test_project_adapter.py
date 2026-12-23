@@ -874,6 +874,37 @@ class ProjectTests(unittest.TestCase):
                 self.assertNotIn("expected", data)
                 self.assertNotIn("reference", data)
 
+    def test_uncited_check_cannot_certify_a_generated_public_input_or_invent_a_rule(self):
+        spec = dict(
+            COMPATIBLE,
+            input_check="def violation(x): return 'invented reason' if not x else None",
+        )
+        dev = [["empty", []], ["other", ["x"]]]
+        results = [{"answer": 0}, {"answer": 1}]
+        client = Mock()
+        client.complete.return_value = receipt({"source": "def variant(data): return ['y']"})
+        with self.assertRaisesRegex(author.InterfaceConflict, "did not clear") as error:
+            author.review_interface(
+                client, "model", self.root, GOAL, dev, results, image="image", spec=spec,
+            )
+        self.assertNotIn("invented reason", str(error.exception))
+        updated = author._repair_inputs(
+            client, "model", self.root, "image", GOAL, spec, dev, results,
+        )
+        self.assertEqual(updated, [["empty", ["y"]], dev[1]])
+        prompt = json.loads(client.complete.call_args.args[0].prompt)
+        self.assertEqual(prompt["development"], {"case_0": []})
+        self.assertNotIn("invented reason", str(prompt))
+        self.assertNotIn("expected", prompt)
+        self.assertIs(
+            author.review_interface(
+                client, "model", self.root, GOAL, updated, [{"answer": 1}] * 2,
+                image="image", spec=spec,
+            ),
+            spec,
+        )
+        self.assertEqual(client.complete.call_count, 1)
+
     def test_public_repair_transforms_only_invalid_native_arguments(self):
         goal = "Input is an object. Counts are positive."
         spec = {
@@ -1041,6 +1072,9 @@ class ProjectTests(unittest.TestCase):
             {"negative": "[1]"},
             {"input_check": "def violation(x): return None"},
             {"input_check": "def violation(x): return 'positive' if sum(x)<=1 else None"},
+            {"input_check": (
+                "def violation(x): return 'positive' if sum(x)<0 else 'uncited' if sum(x)==1 else None"
+            )},
             {},
         ]):
             with self.subTest(changes=changes):

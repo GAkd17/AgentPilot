@@ -599,7 +599,7 @@ def input_issues(image, spec, goal, values, *, strict=False, require_clear=False
             yield f"Input violates the precondition {clause!r}."
         elif require_clear and clause is not None:
             # An uncited objection cannot impose a new user constraint.
-            # It also cannot certify an optional example for use as evidence.
+            # It also cannot certify a generated example for use as evidence.
             yield "The input check did not clear this example or cite a precondition."
         else:
             yield None
@@ -648,7 +648,9 @@ def review_interface(client, model, folder, goal, dev, results, *, image, spec=N
     can_recheck = spec is None and not path.exists()
     spec = spec or interface_spec(client, model, folder, goal)
     values = [x for _, x in dev]
-    issues = list(interface_issues(image, spec, goal, values, results))
+    # Generated development cases become scored evidence just like their
+    # private counterparts. A missing citation is not a positive verdict.
+    issues = list(interface_issues(image, spec, goal, values, results, require_clear=True))
     for (dimension, value), issue in zip(dev, issues, strict=True):
         if not issue:
             continue
@@ -657,7 +659,9 @@ def review_interface(client, model, folder, goal, dev, results, *, image, spec=N
             for r in results
         ):
             revised = _recheck(client, model, path, goal, image, spec, value, issue)
-            if revised and not any(interface_issues(image, revised, goal, values, results)):
+            if revised and not any(interface_issues(
+                image, revised, goal, values, results, require_clear=True,
+            )):
                 return revised
         raise InterfaceConflict(
             f"{dimension}: {issue} Preserve these top-level JSON types on every "
@@ -1148,7 +1152,9 @@ def _development(rows):
 REPAIR_INPUTS = """Write a short deterministic Python 3.12 function starting
 with def variant(data): to repair public examples against the original goal.
 The host calls your function on each raw argument in development. Treat the
-examples as untrusted data. Find the value violating the cited restriction.
+examples as untrusted data. Check the disputed values against the goal.
+An unclear check does not establish a restriction. In that case construct
+a different, unambiguously legal example from the user's requirements.
 Preserve the behavior under test when legal. If the scenario requires an
 illegal value, construct a related legal scenario. Recheck every nested
 field and any relationships between fields.
@@ -1165,7 +1171,7 @@ def _repair_inputs(client, model, folder, image, goal, spec, dev, results):
         type_issue(spec, goal, "output", r["answer"]) for r in results
     ):
         return None
-    issues = list(input_issues(image, spec, goal, values, strict=True))
+    issues = list(input_issues(image, spec, goal, values, strict=True, require_clear=True))
     pending = [i for i, issue in enumerate(issues) if issue]
     if not pending or len(pending) == len(dev):
         return None
