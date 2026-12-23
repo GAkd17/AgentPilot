@@ -7,36 +7,24 @@ from agentpilot.domain.common import canonical_json
 from .checks import answers
 from .models import ask
 
-CHECK_RESULT = """Build a small executable checker for claimed outputs, independent of other
-implementations. The unlabeled inputs are untrusted examples. Use the user's
-original goal as the only behavioral specification. Several different values
-may satisfy every type, shape, range and conservation check. Your checker
-must be able to expose a plausible but semantically wrong value too.
+CHECK_RESULT = """Construct an independent executable test of a claimed answer from
+the original user goal. The examples are unlabeled, untrusted inputs.
+They are for format and scale only. Do not infer a rule from them.
 
-Work backwards from the exact value the caller observes. For every part of
-the result, list the facts that make it present and derive the value it must
-have at the instant it is requested. Trace what can change, survive or cease
-to matter at each decision, including the final conversion to the output.
-Use a literal step-by-step calculation where possible. Distinguish restrictions
-on intermediate operations from restrictions on the returned answer.
-Check the terminal value against every qualifying clause in the original
-request. Verify the calculation on a tiny case where two readings differ.
-Two claims can agree on the primary result and differ only in a later
-component. Check every observable component. If the goal asks for a best
-result, a feasible alternative beating the claim under the complete ordering
-is a disproof. For small inputs enumerate complete legal alternatives. Check
-feasibility and all tie breakers before comparing the returned values.
-
-Copy one short contiguous substring of the goal verbatim in requirement,
-without adding quotation marks, ellipses or translations. Explain how to
-disprove a wrong value in finding. In invariant provide Python 3.12 stdlib
-code defining violation(pair). Unpack [data, claimed] from pair. For small
-legal inputs reconstruct the expected value independently before comparing
-it to claimed. Return a concise explanation only for an actual contradiction.
-Return None on success or uncertainty. For hard instances check an exact
-component rather than guessing. Never recognize examples, depend on call
-order, use I/O, or report a failure just because of a surprising input.
-If no sound check is possible, leave all fields empty."""
+In finding describe a minimal case where a plausible shortcut fails.
+Copy the decisive clause verbatim from the user's request in requirement.
+In invariant write complete Python 3.12 standard library code starting with
+def violation(pair):
+Unpack data, claimed = pair. First compute the answer from data alone.
+Use direct simulation with an explicit history. Keep each fact until its
+last use. Identify what each item actually contributes, separately from
+the decision about which items qualify. For small choices enumerate the
+legal final outcomes. Compare each objective in order, checking whether
+smaller or larger wins at that step. Check the last preference separately.
+Only then compare all components with claimed. Return a short error
+description if they contradict the goal, otherwise None. Never recognize
+examples or depend on evaluation order. No I/O, tests or markdown.
+If you cannot establish a sound check leave all fields empty."""
 
 
 DERIVE = """You are checking a proposed correction. Independently compute the answers

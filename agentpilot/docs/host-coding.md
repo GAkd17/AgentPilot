@@ -146,6 +146,10 @@ agentpilot project prepare \
   If a public argument crashes the reference, the host checks the cited
   input type first. A mismatch triggers a fresh draft from the goal and
   the type conflict without passing the malformed implementation.
+  If a generated adapter or starter fails during sandbox execution,
+  a remaining attempt can start over with a finite traversal derived from
+  the request. The host omits the failing source and keeps the original
+  limits. A wrong answer alone never triggers this retry.
   If only some inputs in the final generated draft violate cited
   preconditions, one request can write a sandboxed `variant(data)` to
   replace those inputs alone. It receives no outputs or implementations.
@@ -183,8 +187,12 @@ agentpilot project prepare \
   comparisons. A mismatch stops preparation before program generation.
   No new draws or model calls can use these results. This recovery path
   never changes a supplied adapter or its controls.
-  An independent check compares development results against the
-  goal. A disputed answer requires an independent computation before the
+  An independent check compares development results against the goal.
+  The response records its calculation separately from any surviving
+  objection. A clean review requires an explicit `none` with no objection
+  or proposed answer. Only the observed case and its proposed correction
+  can enter dispute resolution. The calculation itself supplies no labels.
+  A disputed answer requires an independent computation before the
   grader can change. If the objection and both implementations give three
   different answers, the same independent reconstruction, disproof and
   fresh-input challenge used for control conflicts apply here too. The
