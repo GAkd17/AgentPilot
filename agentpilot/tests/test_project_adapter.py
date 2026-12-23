@@ -380,6 +380,21 @@ class ProjectTests(unittest.TestCase):
             )
         self.assertEqual(client.complete.call_count, 2)
 
+    def test_control_error_rechecks_the_calling_convention_without_sharing_inputs(self):
+        client = Mock()
+        client.complete.side_effect = [
+            receipt({"source": "def reference(x): import json; return len(json.loads(x))"}),
+            receipt({"source": "def reference(x): return len(x)"}),
+        ]
+        _, controls, _ = author.resolve_controls(
+            "image", "Return text length", "def reference(x): return len(x)", "JSON string",
+            [["unseen", 2, 0], ["other", 5, 0]], self.root, "model", client,
+        )
+        self.assertEqual(controls[0][1], 6)
+        retry = json.loads(client.complete.call_args.args[0].prompt)
+        self.assertIn("decoded the outer JSON", retry["preparation_error"])
+        self.assertNotIn("unseen", str(retry))
+
     def test_replacement_that_only_runs_on_controls_can_be_repaired_without_labels(self):
         client = Mock()
         client.complete.side_effect = [
@@ -498,6 +513,29 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(
             json.loads(client.complete.call_args.args[0].prompt), {"goal": GOAL, "contract": CONTRACT}
         )
+
+    def test_generated_starter_must_run_on_every_public_input_but_can_be_wrong(self):
+        args = self.inputs()
+        args["program"] = None
+        broken = "def solve(data): return len(data[0])"
+        client = self.client.return_value
+        client.complete.side_effect = [receipt({"source": broken}), receipt({"source": PROGRAM})]
+        report = prepare(**args, generate_missing=True)
+        self.assertEqual(report["development_passed"], 1)
+        self.assertEqual(client.complete.call_count, 2)
+        request = json.loads(client.complete.call_args.args[0].prompt)
+        self.assertIn("IndexError", request["preparation_error"])
+        self.assertEqual(request["previous_source"], broken)
+        self.assertEqual(set(request), {"goal", "contract", "previous_source", "preparation_error"})
+
+    def test_supplied_partial_program_stays_available_to_rsi(self):
+        args = self.inputs()
+        broken = "def solve(data): return len(set(data)) if data else 1 / 0"
+        args["program"].write_text(broken)
+        report = prepare(**args, generate_missing=True)
+        self.client.assert_not_called()
+        self.assertEqual(report["development_passed"], 1)
+        self.assertEqual(args["program"].read_text(), broken)
 
     def test_only_missing_program_is_generated(self):
         args = self.inputs()
@@ -680,6 +718,29 @@ class ProjectTests(unittest.TestCase):
             self.assertEqual(json.loads(client.complete.call_args.args[0].prompt), {"goal": GOAL})
             self.assertEqual(spec["input_type"], "array")
             self.assertEqual(list(author.input_issues("image", spec, GOAL, [["sample"]])), [None])
+
+    def test_unreadable_domain_repair_uses_the_syntax_attempt_without_examples(self):
+        for i, code in enumerate(("def violation(data): return None", "def violation(data)")):
+            folder = self.root / str(i)
+            folder.mkdir()
+            client = Mock()
+            client.complete.side_effect = [
+                receipt({**COMPATIBLE, "input_check": ""}),
+                receipt({}, raw_finish_reason="length"),
+                receipt({"preconditions": "", "input_check": code}),
+            ]
+            args = client, "model", folder, GOAL
+            if i:
+                with self.assertRaisesRegex(InvalidResponse, "still unusable"):
+                    author.interface_spec(*args, proposed_inputs=[["sample"]])
+            else:
+                spec = author.interface_spec(*args, proposed_inputs=[["sample"]])
+                self.assertEqual(spec, COMPATIBLE)
+            self.assertEqual(client.complete.call_count, 3)
+            final = client.complete.call_args.args[0]
+            self.assertEqual(json.loads(final.prompt), {"goal": GOAL})
+            self.assertEqual(final.system, author.COMPACT_DOMAIN)
+            self.assertFalse((folder / "input-syntax.json").exists())
 
     def test_input_syntax_feedback_only_uses_goal_only_draft_once(self):
         draft = "def violation(data)\n    return 'a list' if not isinstance(data, list) else None"

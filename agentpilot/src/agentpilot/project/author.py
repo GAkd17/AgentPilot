@@ -99,9 +99,7 @@ from a description of the domain. In input_quote and output_quote copy the exact
 contiguous user words in their original language establishing that type. Leave
 the corresponding quote empty for "any". No paraphrases."""
 
-COMPACT_INTERFACE = BOUNDARY + """
-
-Give a compact input checker. In preconditions quote each distinct input
+COMPACT_DOMAIN = """Give a compact input checker. In preconditions quote each distinct input
 constraint once, without explanation. In input_check start with
 def violation(data):
 Use concise Python 3.12 stdlib code on one decoded input. Check all
@@ -111,6 +109,8 @@ of the relevant user requirement. Return None when no violation is proven.
 Inputs the user wants handled as errors are legal. Never match examples,
 impose additional constraints, use I/O or solve the task. Use loops for
 repeated elements. No comments, tests, markdown or discussion."""
+
+COMPACT_INTERFACE = BOUNDARY + "\n\n" + COMPACT_DOMAIN
 
 OUTPUT_OPTIONS = """Independently read the entire original request. What
 top-level JSON values can the caller actually receive? Check every return
@@ -493,24 +493,33 @@ def interface_spec(client, model, folder, goal, *, proposed_inputs=()):
     if not _can_report(spec):
         # Only the original goal is available to the new author. A broken
         # predicate cannot be repaired by regenerating the project adapter.
-        repair, cost = ask(
-            client, model, folder / "input-repair.json", REPAIR_DOMAIN,
-            {"goal": goal}, ("preconditions", "input_check"),
-        )
-        spec.update(repair)
-        # Only the fresh, goal-only checker can be returned for syntax repair.
-        # The initial review may have seen examples. Never send it back.
+        domain_fields = ("preconditions", "input_check")
         try:
-            ast.parse(source_text(repair["input_check"]).strip())
-        except SyntaxError as exc:
-            corrected, cost = ask(
-                client, model, folder / "input-syntax.json", FIX_INPUT_SYNTAX,
-                {"goal": goal, "draft": repair["input_check"], "diagnostic": str(exc)},
-                ("input_check",),
+            repair, cost = ask(
+                client, model, folder / "input-repair.json", REPAIR_DOMAIN,
+                {"goal": goal}, domain_fields,
             )
-            spec.update(corrected)
-        except RecursionError:
-            raise InvalidResponse("The input check is too deeply nested.", cost) from None
+        except InvalidResponse:
+            # Spend the syntax repair attempt on a fresh draft if none was readable.
+            compact, cost = ask(
+                client, model, folder / "input-retry.json", COMPACT_DOMAIN,
+                {"goal": goal}, domain_fields,
+            )
+            spec.update(compact)
+        else:
+            spec.update(repair)
+            try:
+                ast.parse(source_text(repair["input_check"]).strip())
+            except SyntaxError as exc:
+                # Only the goal-only checker can be returned for syntax repair.
+                corrected, cost = ask(
+                    client, model, folder / "input-syntax.json", FIX_INPUT_SYNTAX,
+                    {"goal": goal, "draft": repair["input_check"], "diagnostic": str(exc)},
+                    ("input_check",),
+                )
+                spec.update(corrected)
+            except RecursionError:
+                raise InvalidResponse("The input check is too deeply nested.", cost) from None
         if not _can_report(spec):
             raise InvalidResponse("The input check is still unusable after repair.", cost)
     return spec
@@ -779,7 +788,12 @@ def resolve_controls(
     def verify(candidate):
         results = answers(image, candidate, "reference", inputs)
         if any("error" in row for row in results):
-            raise ValueError("independent reference failed on a control")
+            raise ValueError(
+                "The independent reference raised on a control. The host has already "
+                "decoded the outer JSON. Use data directly, even when the contract calls "
+                "it a JSON string. Only parse content inside it if the original request "
+                "requires that. Check the actual argument type at each step."
+            )
         if development and canonical_json(original) != canonical_json(results):
             # Only a potential replacement needs to run beyond the controls.
             # Fail inside the author's retry budget, before the answer review.
@@ -1225,14 +1239,18 @@ def prepare_inputs(image, goal, program, adapter, folder, model, client):
     for check in confirmations:
         _verify_recovery(image, check, suite)
 
+    generated = program is None
+
     def smoke(source):
         functions(source)
         rows = measure(image, source, suite.development)
-        if not any("answer" in row for row in rows.values()):
-            raise ValueError("solve raised for every input: " + next(iter(rows.values()))["error"])
+        errors = [row["error"] for row in rows.values() if "error" in row]
+        if errors and (generated or len(errors) == len(rows)):
+            scope = "a development input" if generated else "every input"
+            raise ValueError(f"solve raised for {scope}: {errors[0]}")
         return rows
 
-    if program is None:
+    if generated:
         program, baseline = author(
             client,
             model,

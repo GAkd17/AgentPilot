@@ -149,7 +149,10 @@ agentpilot project prepare \
   If a generated adapter or starter fails during sandbox execution,
   a remaining attempt can start over with a finite traversal derived from
   the request. The host omits the failing source and keeps the original
-  limits. A wrong answer alone never triggers this retry.
+  limits. An automatically generated starter must also return a JSON value
+  for each public development input. Exceptions can trigger a repair within
+  the same budget. A wrong answer alone never triggers this retry. A supplied
+  starter that returns on some inputs can still enter RSI unchanged.
   If only some inputs in the final generated draft violate cited
   preconditions, one request can write a sandboxed `variant(data)` to
   replace those inputs alone. It receives no outputs or implementations.
@@ -208,7 +211,9 @@ agentpilot project prepare \
   type clarification. A completed but unreadable interface review allows one
   new request from the goal alone. Allow one structural repair. If the rebuilt
   input checker has a syntax error, the proposer can correct it once using
-  the parser diagnostic and that goal-only draft. Allow one public challenge
+  the parser diagnostic and that goal-only draft. If the response was
+  unreadable, the same attempt can instead produce a compact checker from
+  the goal alone. Allow one public challenge
   to the input check and two development
   review calls with one format retry each. Supplied files skip their generation steps. Supplying only
   a program adds one call to extract the interface hint. The runner has its
