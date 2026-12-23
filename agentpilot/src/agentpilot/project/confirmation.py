@@ -30,6 +30,7 @@ from .reliability import SIGN_LEVEL, sign_probability
 DRAWS = 256
 BLOCK = 128
 _POOLED = "public_contrasts"
+_VETO_ONLY = "duplicate_pilot"
 SAMPLER = """Design an independent blind workload from the original user request.
 Derive all semantic constraints from the goal. When supplied, use the contract
 or unlabeled public inputs to fill in missing JSON interface details only.
@@ -70,10 +71,10 @@ Ensure changes survive to the observable output. Construct several different
 ways to reach a decision. Check that changing the seed changes relationships
 and outcomes, including which rule decides. Stay within the user's domain.""",
 }
-DUPLICATE_PILOT = """The proposed generator produced exactly the same pilot set as a
-previous workload. Choose a different failure mechanism. Reordering draws,
-changing the seed, renaming variables or sampling each field separately
-cannot establish different coverage.
+DUPLICATE_PILOT = """The pilot did not establish distinct coverage. Choose a
+different failure mechanism. Shuffling elements may leave behavior unchanged.
+Reordering draws, changing the seed, renaming variables or sampling each
+field separately cannot establish different coverage.
 
 Choose a plausible wrong procedure. Construct a small legal situation that
 would make it disagree with the user's rule. Derive the decisive relationship
@@ -170,7 +171,36 @@ class _PilotGradingError(ValueError):
         self.total = total
 
 
-def _workloads(project, seeds, spec, exposed, draft, supplement, review_outputs):
+def _same_pilot(image, programs, left, right):
+    """Compare matched seeds before scoring, without labels or a preferred program."""
+    if set(map(canonical_json, left.values())) == set(map(canonical_json, right.values())):
+        return True
+    if left.keys() != right.keys():
+        return False
+    for seed, x in left.items():
+        y = right[seed]
+        if not isinstance(x, list) or not isinstance(y, list):
+            return False
+        if sorted(map(canonical_json, x)) != sorted(map(canonical_json, y)):
+            return False
+    # Order can be meaningful. Pass the original arrays to both programs.
+    values = list(left.values()) + [right[seed] for seed in left]
+    changed = False
+    for source in programs:
+        try:
+            rows = _stable(image, source, "solve", values)
+        except ValueError:
+            # A failed probe cannot establish independence. In particular, do
+            # not pass an implementation traceback into a blind sampler retry.
+            return True
+        if any("error" in row for row in rows):
+            return True
+        if canonical_json(rows[:len(left)]) != canonical_json(rows[len(left):]):
+            changed = True
+    return not changed
+
+
+def _workloads(project, seeds, spec, exposed, draft, supplement, review_outputs, programs):
     """Finalize the sampling plan on separate pilots before drawing the test."""
     snap = project.snapshot
     image, suite = snap["image"], project.suite
@@ -184,6 +214,7 @@ def _workloads(project, seeds, spec, exposed, draft, supplement, review_outputs)
     invalid = {}
     pilots = []
     diagnostics = {}
+    samples = {}
 
     def generate(code, sample):
         rows = _stable(image, code, "generate", sample)
@@ -236,6 +267,7 @@ def _workloads(project, seeds, spec, exposed, draft, supplement, review_outputs)
                     diagnostics[len(pilots)] = (value, row)
                     available.remove(key)
                 pilots.append(value)
+            samples[code] = dict(draws)
             return pilot, fresh
         except (DispatchError, InvalidResponse):
             raise
@@ -253,14 +285,13 @@ def _workloads(project, seeds, spec, exposed, draft, supplement, review_outputs)
                 raise _PilotGradingError(message, failures, len(pilot)) from None
             raise ValueError(message) from None
 
-    primary_pilots = set()
+    primary_pilots = []
 
     def check_workload(code):
-        pilot, fresh = preflight(code)
-        signature = frozenset(map(canonical_json, pilot))
-        if signature in primary_pilots:
+        _, fresh = preflight(code)
+        if any(_same_pilot(image, programs, samples[code], p) for p in primary_pilots):
             raise ValueError(DUPLICATE_PILOT)
-        primary_pilots.add(signature)
+        primary_pilots.append(samples[code])
         return fresh
 
     samplers = {}
@@ -270,6 +301,17 @@ def _workloads(project, seeds, spec, exposed, draft, supplement, review_outputs)
         extra = supplement(name, focus, pilot, preflight)
         if extra:
             samplers[name].append(extra)
+
+    # A supplement can duplicate a primary drafted later. Keep its regression
+    # veto, but decide whether it can supply independent wins before any draws.
+    distinct = primary_pilots.copy()
+    veto_only = set()
+    for name, sources in samplers.items():
+        for index, (code, _) in enumerate(sources[1:], start=1):
+            if any(_same_pilot(image, programs, samples[code], p) for p in distinct):
+                veto_only.add((name, index))
+            else:
+                distinct.append(samples[code])
 
     # Broad samples are always kept. No score-dependent stopping or rewrites.
     draws = {name: [seeds.getrandbits(53) for _ in range(DRAWS)] for name in samplers}
@@ -287,7 +329,9 @@ def _workloads(project, seeds, spec, exposed, draft, supplement, review_outputs)
                     continue
                 fresh.append(value)
                 seen.add(key)
-                if roots:
+                if (name, index) in veto_only:
+                    origins[digest(key)] = _VETO_ONLY
+                elif roots:
                     origins[digest(key)] = roots[seed % len(roots)]
                 elif index:
                     # This sampler saw the public contrasts, but generated
@@ -494,7 +538,8 @@ def confirm(client, model, folder, project, original, candidate, exposed):
         spec = interface_spec(client, model, folder, suite.goal)
         result["reason"] = "invalid_challenges"
         groups, invalid, supplemented, pilots, diagnostics, origins = _workloads(
-            project, Random(plan["seed"]), spec, exposed, draft, supplement, review_outputs
+            project, Random(plan["seed"]), spec, exposed, draft, supplement, review_outputs,
+            (original, candidate),
         )
 
         def record_sizes():
@@ -544,6 +589,7 @@ def confirm(client, model, folder, project, original, candidate, exposed):
         if any("error" in row for row in right):
             return result | {"reason": "candidate_error"}
         wins = Counter()
+        credited = set()
         support = set()
         public_support = set()
         losses = conflicts = 0
@@ -565,6 +611,10 @@ def confirm(client, model, folder, project, original, candidate, exposed):
                 # A hundred transformations of one public example still
                 # supply at most one win. Any observed loss remains a veto.
                 key = digest(canonical_json(value))
+                if origins.get(key) == _VETO_ONLY:
+                    result["duplicate_gains"] = result.get("duplicate_gains", 0) + 1
+                    continue
+                credited.add(name)
                 if key in origins:
                     public_support.add(origins[key])
                 else:
@@ -583,7 +633,7 @@ def confirm(client, model, folder, project, original, candidate, exposed):
         )
         if losses:
             return result | {"reason": "observed_regression"}
-        if p > SIGN_LEVEL or not all(wins[name] for name in groups):
+        if p > SIGN_LEVEL or credited != groups.keys():
             return result | {"reason": "insufficient_support"}
         if not _preserves_controls(image, snap["controls"], original, candidate):
             return result | {"reason": "control_regression"}

@@ -709,6 +709,52 @@ class ConfirmationTests(unittest.TestCase):
         self.assertEqual(result["reason"], "insufficient_fresh_cases")
         self.assertEqual(result["outcome"], "held")
 
+    def test_shuffle_requires_matching_seeds_elements_and_both_programs(self):
+        left = {0: ["a", "b", "b"], 1: ["c", "d"]}
+        right = {1: ["d", "c"], 0: ["b", "b", "a"]}
+        programs = (PROGRAM, GOOD)
+        self.assertTrue(confirmation._same_pilot("image", programs, left, right))
+        ordered = "def solve(data): return data[0]"
+        for pair in ((ordered, GOOD), (PROGRAM, ordered)):
+            self.assertFalse(confirmation._same_pilot("image", pair, left, right))
+        for changed in ({2: right[0], 1: right[1]}, {**right, 0: ["b", "a", "a"]}):
+            self.assertFalse(confirmation._same_pilot("image", programs, left, changed))
+
+    def test_a_shuffled_supplement_cannot_replicate_an_ordinary_gain(self):
+        result = self.compare(
+            "[str(seed), str(seed), 'x']", "['other' + str(seed)]",
+            supplement="def generate(seed): return ['x', str(seed), str(seed)]",
+        )
+        self.assertEqual(result["reason"], "insufficient_support")
+        self.assertEqual(result["duplicate_gains"], confirmation.DRAWS)
+        self.assertEqual(result["gains"]["stress"], confirmation.DRAWS)
+        self.assertEqual(result["support"], confirmation.DRAWS)
+        self.assertEqual(result["public_support"], 0)
+
+    def test_a_supplement_can_duplicate_a_later_primary_pilot(self):
+        result = self.compare(
+            "['ordinary' + str(seed)]", "[str(seed)] * 2",
+            supplement="def generate(seed): return [str(seed)] * 2",
+        )
+        self.assertEqual(result["reason"], "insufficient_support")
+        # The first supplement also exhausts all fresh stress pilots, so
+        # stress requests its own supplement. Both copies remain vetoes.
+        self.assertEqual(result["supplemented"], ["ordinary", "stress"])
+        self.assertEqual(result["duplicate_gains"], 2 * confirmation.DRAWS)
+        self.assertEqual(result["support"], confirmation.DRAWS)
+
+    def test_a_duplicate_supplement_still_vetoes_regressions(self):
+        result = self.compare(
+            "[str(seed), str(seed), 'x']", "['other' + str(seed)]",
+            supplement=(
+                "def generate(seed): return ['x', str(seed), str(seed)] if seed < 16 "
+                "else ['bad' + str(seed)]"
+            ),
+            candidate="def solve(data): return 0 if data and data[0].startswith('bad') else len(set(data))",
+        )
+        self.assertEqual(result["reason"], "observed_regression")
+        self.assertEqual(result["regressions"], confirmation.DRAWS)
+
     def test_duplicate_primary_pilot_is_repaired_without_disclosing_inputs(self):
         self.client.complete.side_effect = [
             receipt(COMPATIBLE),
